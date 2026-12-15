@@ -15,6 +15,48 @@ Primero, el diagnóstico rápido:
 
 ---
 
+## Motivo del reinicio
+
+`machine.reset_cause()` de v1.22 da `hard` tanto para un `machine.reset()` planeado
+como para un cuelgue (Guru Meditation). Para distinguirlos se usa la **memoria RTC**
+(`system/rtcstate`), que sobrevive a `machine.reset()`, a un cuelgue y al WDT,
+pero **no** a un encendido ni al pulsador EN:
+
+- todo reinicio planeado escribe `why=<motivo>` antes de `machine.reset()`;
+- antes de una operación riesgosa se escribe `risk=<operación>` y se borra al terminar.
+
+El arranque informa `reinicio: hw=<hardware> app=<motivo>` (también en
+`/api/status` → `reset`):
+
+| `app` | Significado | ¿Anómalo? |
+|---|---|---|
+| `deploy` | `tools/deploy.py` (despliegue, `safe`, `run`, `memprofile`) | no |
+| `sync_req` | el modo normal pidió el modo envío (solo se ve si main.py no llegó a leerlo) | no |
+| `sync_ok` / `sync_fail` / `sync_err` | fin del modo envío: todo OK / alguna conexión falló / error antes de las conexiones (WiFi, flash…). Detalle en `/api/status` → `sync.last` | no (el envío sí falló) |
+| `mem_low` | memoria crítica: reinicio de protección | **sí** |
+| `crash` / `sync_crash` | excepción en la app / en el modo envío (ver `deploy.py lasterror`) | **sí** |
+| `hard@<op>` | cuelgue (Guru Meditation) durante `<op>`: `ble_init`, `sync`, `sync:wifi`, `sync:ntp`, `sync:flash`, `sync:tls:<host>` | **sí** |
+| `wdt@<op>` | el WDT cortó `<op>`. En el modo envío = se excedió `SYNC_MAX_S` (60 s); los datos siguen en la cola | **sí** |
+| `hard?` | reinicio por hardware sin marca: cuelgue fuera de una operación marcada | **sí** |
+| `wdt` | el WDT del modo normal (90 s) venció: el lazo se trabó | **sí** |
+| `none` con `hw=pwron` | encendido, pulsador EN **o autoreset por USB** (ver abajo) | — |
+
+### `POWERON_RESET` sin que nadie toque la tarjeta (con USB conectado)
+
+Observado el 2026-12-15 entre 04:31 y 04:48: varios `hw=pwron` seguidos con la
+tarjeta conectada al PC. Causa probable: **Windows suspende y reactiva el puerto
+USB**; al hacerlo el CP2102 mueve DTR/RTS, y el circuito de autoreset de la tarjeta
+pulsa **EN**, que el ESP32 informa como `POWERON_RESET` (igual que un corte de
+energía). No es una falla del firmware ni de la fuente.
+
+- En operación la tarjeta va **solo con la fuente de 12 V, sin USB**: no aplica.
+- Si molesta durante pruebas largas con USB: desactivar la suspensión selectiva de
+  USB en Windows (Opciones de energía → Configuración de USB) o la opción "Permitir
+  que el equipo apague este dispositivo" del puerto en el Administrador de dispositivos.
+- Un `pwron` con la tarjeta en 12 V sin USB sí indica un corte o caída de la fuente.
+
+---
+
 ## WiFi
 
 ### El SSID termina en espacio (`"IA-KJ "`)
@@ -182,5 +224,19 @@ cada minuto; el detalle está en `/api/status` → `ble`.
 | `invalid` sube | Formato BTHome v1 o anuncio mal formado |
 | `dropped` sube mucho | La tarea no vacía la cola a tiempo (lazo bloqueado); subir `BLE_RING_SLOTS` |
 | `el escaneo se detuvo; relanzando` frecuente | Revisar la memoria en `/api/status`; no es lo normal |
-| `no arrancó` en el log `ble` | Poca memoria al iniciar NimBLE: revisar `mem.stages` |
+| `no arrancó` en el log `ble` | Poca memoria al iniciar NimBLE: revisar `/api/status` → `mem.stages` |
+| `hard@ble_init` al arrancar | Cuelgue dentro de `bluetooth.BLE().active(True)`; si se repite, anotar memoria de `mem.stages` antes de BLE |
+| Cuelgue tras apagar/encender BLE | Conocido en 1.22.1 (3.er ciclo `active(False)`/`active(True)` → `StoreProhibited`). El firmware ya no apaga BLE nunca; los envíos van en el modo envío |
 | Sensor en "sin asignar" | Copiar la MAC en `device/config.py` → `CHANNELS` y desplegar |
+
+## Modo envío (sync)
+
+| Síntoma | Causa y solución |
+|---|---|
+| `sync.last.steps[].detail` = `OSError(12)` o `-17040` | Sin memoria para TLS. Mirar `idf_free`/`idf_largest` antes del handshake. Si solo falla con verificación: `SYNC_TLS_VERIFY = False` y avisar |
+| `detail` con `verify` / `X509` | La CA raíz del servicio cambió: ver README → Certificados y comprobar con `openssl s_client` |
+| `detail` = `sin hora válida` | Sin hora no se verifican certificados. Ocurre tras un corte de energía sin NTP: el modo envío prueba NTP; revisar el WiFi |
+| `detail` = `FileNotFoundError` / `ENOENT` | Falta `/certs/*.pem` en la tarjeta: volver a desplegar |
+| `app=wdt@sync:…` | Se pasó de `SYNC_MAX_S`. La operación de la marca es la que se colgó. Los datos siguen pendientes |
+| `sync_err` con `WiFi sin conexión` | El WiFi no conectó en `SYNC_WIFI_TIMEOUT_S` (15 s) |
+| Nunca corre cada hora | `SYNC_ENABLED = False` (por defecto), sin hora válida (no se guardan registros) o WiFi caído en el momento del registro de las :55 |

@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.3.0-mpy"
+FW_VERSION = "0.4.0-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -107,14 +107,33 @@ GC_THRESHOLD_BYTES = 8192   # gc.threshold(): recolecta cada N bytes asignados
 MEM_MARKS_S = (180, 600, 1800, 3600, 6 * 3600, 24 * 3600)  # fotos de memoria
 IDF_WARN_BYTES = 8000       # ESP-IDF libre por debajo → aviso (WiFi/BLE/TLS reservan ahí)
 
-# --- Sonda TLS (diagnóstico de memoria para la fase 5) -----------------------
-# Cada TLS_PROBE_EVERY_S hace un handshake HTTPS (HEAD /) en tres casos: BLE
-# activo, BLE en pausa (gap_scan(None)) y BLE apagado (active(False)), y
-# registra memoria de ESP-IDF y resultado. BLOQUEA el lazo durante cada
-# handshake (varios segundos). Desactivada por defecto.
-TLS_PROBE_ENABLED = False
-TLS_PROBE_HOST = "script.google.com"
-TLS_PROBE_EVERY_S = 600
-TLS_PROBE_FIRST_S = 120     # primera sonda tras conectar el WiFi
-TLS_PROBE_TIMEOUT_S = 15
-TLS_PROBE_MODES = ("active", "paused", "off")
+# ---------------------------------------------------------------------------
+# Agregación y almacenamiento (fase 3)
+# ---------------------------------------------------------------------------
+AGG_WINDOW_S = 300          # registro de 5 min, alineado al reloj UTC
+AGG_SAMPLE_S = 30           # una muestra de cada canal cada 30 s
+AGG_FRESH_S = 90            # valor más viejo que esto = sin dato en la muestra
+STORE_DIR = "/data"
+STORE_DAYS = 100            # retención (29 B × 288/día ≈ 8,2 KB/día → ~0,8 MB)
+STORE_MIN_FREE_KB = 64      # por debajo se borran los días más viejos
+
+# ---------------------------------------------------------------------------
+# Envío por reinicio (modo envío: arranque aparte sin BLE ni web)
+# ---------------------------------------------------------------------------
+# Con BLE activo, TLS falla siempre por memoria de ESP-IDF (OSError 12), y
+# apagar/encender BLE cuelga la tarjeta. Cada envío es un reinicio: RTC sync=1
+# + machine.reset() → main.py corre sync/runner.py → machine.reset() a normal.
+# Ver README "Envío por reinicio".
+SYNC_ENABLED = False        # False: solo se envía con tools/deploy.py sync
+SYNC_EVERY_S = 3600         # tras guardar el registro que cierra la hora
+SYNC_MAX_S = 60             # tope TOTAL del modo envío (WDT que no se alimenta)
+SYNC_WIFI_TIMEOUT_S = 15
+SYNC_TLS_TIMEOUT_S = 15
+SYNC_TLS_VERIFY = True      # verificar certificados con las CA de /certs/*.pem
+SYNC_DRY_RUN = True         # fase 3: solo prueba TLS (HEAD /) y cuenta pendientes
+SYNC_TEST_HOSTS = (         # (host, archivo de CA raíz en /certs sin .pem)
+    ("script.google.com", "gts"),
+    ("script.googleusercontent.com", "gts"),
+    ("api.telegram.org", "godaddy"),
+)
+SYNC_URGENT_MIN_S = 900     # alertas: como mucho un envío urgente cada 15 min

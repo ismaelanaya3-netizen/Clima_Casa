@@ -21,6 +21,8 @@ Uso (desde la raíz del repo):
   python tools/deploy.py lasterror    muestra /lasterror.txt
   python tools/deploy.py memprofile   RAM que ocupa cada módulo al importarse
                                       (en modo seguro; al final arranca la app)
+  python tools/deploy.py sync         reinicia en MODO ENVÍO ahora (sin BLE ni web)
+                                      y abre el monitor serial para ver el resultado
 
 Puerto: --port COM7 (por defecto), o variable de entorno CLIMA_PORT
 (p. ej. /dev/ttyUSB0 en Linux).
@@ -42,16 +44,24 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEVICE = os.path.join(ROOT, "device")
 BUILD = os.path.join(ROOT, "build", "device")
 
-# Se suben como .py (main/boot los busca el intérprete por nombre; config y
-# secrets se editan a mano en la tarjeta si hace falta).
-KEEP_PY = {"main.py", "boot.py", "config.py", "secrets.py"}
+# Se suben como .py: main/boot los busca el intérprete por nombre y secrets se
+# edita a mano en la tarjeta. config.py SÍ se precompila (ahorra RAM al
+# importarlo): para cambiarlo, editar en el PC y volver a desplegar.
+KEEP_PY = {"main.py", "boot.py", "secrets.py"}
+# Módulos que ya no existen: se borran de la tarjeta en cada despliegue.
+OBSOLETE = ("lib/system/tlsprobe", "lib/system/reset", "lib/system/wdt", "lib/system/mem")
 # No se suben: referencia o plantillas.
 SKIP_DIRS = {"legacy", "__pycache__"}
 SKIP_FILES = {"secrets_example.py"}
 # Archivos del usuario en la tarjeta que nunca se tocan.
 PRESERVE = {"Clean_Max31865.py", "Dirty_Max31865.py"}
 
-RESET_CODE = "import time, machine; time.sleep_ms(100); machine.reset()"
+# Antes de reiniciar se anota el motivo en la memoria RTC (system/rtcstate):
+# así el arranque siguiente informa app=deploy y no "hard?" (cuelgue).
+RESET_CODE = ("import time, machine; machine.RTC().memory(b'why=deploy');"
+              " time.sleep_ms(100); machine.reset()")
+SYNC_CODE = ("import time, machine; machine.RTC().memory(b'why=sync_req;sync=1;sr=manual');"
+             " time.sleep_ms(100); machine.reset()")
 SAFE_ON = "f=open('/safemode','w'); f.write('deploy'); f.close()"
 SAFE_OFF = "import os\ntry:\n os.remove('/safemode')\nexcept OSError:\n pass"
 
@@ -123,11 +133,11 @@ def big():
 # atribuye al primer módulo de la app que los importa.
 BASE = ("micropython", "struct", "json", "machine", "asyncio", "network", "bluetooth",
         "ntptime", "socket", "ssl")
-MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "core.channels",
-        "core.latest", "ble.bthome", "ble.sensors", "system.reset", "system.wdt",
-        "system.mem", "system.led", "system.wifi", "system.ntp", "rtd.pt100",
-        "rtd.max31865", "rtd.manager", "web.jsonstream", "ble.scanner",
-        "web.server", "web.api", "app", "system.tlsprobe")
+MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rtcstate",
+        "system.health", "core.channels", "core.latest", "ble.bthome", "ble.sensors",
+        "storage.record", "storage.store", "core.aggregate", "system.led", "system.wifi",
+        "system.ntp", "sync.trigger", "rtd.pt100", "rtd.max31865", "rtd.manager",
+        "web.jsonstream", "ble.scanner", "web.server", "web.api", "app", "sync.runner")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))
@@ -230,6 +240,7 @@ def deploy(port, use_mpy):
 
     dirs = sorted({"/" + r.rsplit("/", 1)[0] for _, r in files if "/" in r}, key=len)
     stale = [counterpart(r) for _, r in files]
+    stale += [o + ext for o in OBSOLETE for ext in (".py", ".mpy")]
     stale = ["/" + s for s in stale if s and s.split("/")[-1] not in PRESERVE]
     prep = ("import os\nfor d in %r:\n try:\n  os.mkdir(d)\n except OSError:\n  pass\n"
             "for f in %r:\n try:\n  os.remove(f)\n except OSError:\n  pass\n") % (dirs, stale)
@@ -258,7 +269,7 @@ def deploy(port, use_mpy):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("action", nargs="?", default="deploy",
-                    choices=("deploy", "safe", "run", "logs", "lasterror", "memprofile"))
+                    choices=("deploy", "safe", "run", "logs", "lasterror", "memprofile", "sync"))
     ap.add_argument("--port", default=os.environ.get("CLIMA_PORT", "COM7"),
                     help="puerto serial (por defecto COM7 o $CLIMA_PORT)")
     ap.add_argument("--no-mpy", action="store_true", help="subir .py sin compilar")
@@ -285,6 +296,13 @@ def main():
         enter_safe(a.port)
     elif a.action == "run":
         leave_safe(a.port)
+    elif a.action == "sync":
+        print("→ reinicio en modo envío (sync=1 en la RTC)…")
+        mpremote(a.port, "exec", "--no-follow", SYNC_CODE, check=False, quiet=True)
+        time.sleep(1)
+        print("Monitor serial; Ctrl-] para salir. El modo envío dura como mucho"
+              " SYNC_MAX_S y vuelve solo al modo normal.")
+        subprocess.run([sys.executable, "-m", "mpremote", "connect", a.port, "resume", "repl"])
     elif a.action == "logs":
         print("Monitor serial; Ctrl-] para salir. NO pulses Ctrl-C (detiene la app y el"
               " WDT la reiniciará en 90 s).")

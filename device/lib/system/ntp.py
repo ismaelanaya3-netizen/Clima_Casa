@@ -15,7 +15,7 @@ import ntptime
 
 import config
 from core import timeutil
-from system import log, wdt, wifi
+from system import health, log, wifi
 
 last_sync = 0     # epoch Unix de la última sincronización
 last_host = None  # servidor que respondió la última vez
@@ -32,14 +32,14 @@ def _try(host):
     ntptime.host = host
     if hasattr(ntptime, "timeout"):
         ntptime.timeout = config.NTP_TIMEOUT_S
-    wdt.feed()
+    health.feed()
     try:
         ntptime.settime()
         return None
     except Exception as e:  # noqa: BLE001 — OSError (ETIMEDOUT, DNS -202…), IndexError
         return e
     finally:
-        wdt.feed()
+        health.feed()
 
 
 async def sync_once():

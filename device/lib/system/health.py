@@ -1,26 +1,113 @@
-# mem.py — Memoria: gc periódico, mínimos, crecimiento del montón y reinicio.
+# health.py — Motivo del reinicio, watchdog y memoria (antes reset/wdt/mem:
+# fusionados para ahorrar RAM de módulos).
 #
+# --- Motivo del reinicio -----------------------------------------------------
+# machine.reset_cause() de v1.22 da "hard" tanto para machine.reset() como para
+# un cuelgue (Guru Meditation). Para distinguirlos se usa la memoria RTC
+# (system/rtcstate):
+#   - todo reinicio PLANEADO escribe why=<motivo> antes de machine.reset();
+#   - antes de una operación riesgosa se escribe risk=<op> y se borra al terminar.
+# Al arrancar:
+#   why presente            → app = why                 (planeado)
+#   risk presente           → app = "<hw>@<op>"         (cuelgue o WDT durante op)
+#   hw hard/wdt sin nada    → app = "hard?" / "wdt"     (cuelgue sin marca)
+#   encendido (pwron)       → app = "none" (la RTC no sobrevive a un corte)
+#
+# --- Memoria -----------------------------------------------------------------
 # Dos montones en MicroPython 1.22 para ESP32 (sin PSRAM):
 #   - el de Python: arranca con 56 KB y CRECE solo si una asignación falla tras
 #     recolectar; entonces intenta duplicarse (+56 KB) tomando memoria de
-#     ESP-IDF (o el bloque libre mayor completo, si no hay 56 KB). Una zona
-#     agregada solo se devuelve si queda totalmente vacía.
+#     ESP-IDF. Una zona agregada solo se devuelve si queda totalmente vacía.
 #   - el de ESP-IDF: WiFi, NimBLE, lwIP y TLS (mbedTLS) reservan ahí. Para TLS
 #     importa el BLOQUE CONTIGUO más grande.
-#
 # ⚠ gc.mem_free() en 1.22 suma lo que el montón PODRÍA crecer (el bloque mayor
 # de ESP-IDF). Por eso se estima el montón real:
 #   libre_real ≈ mem_free − bloque_mayor_idf ;  montón ≈ mem_alloc + libre_real
 import gc
 
+import machine
+
 import config
 from core import clock
-from system import log, reset
+from system import log, rtcstate
 
 try:
     import esp32
 except ImportError:  # CPython
     esp32 = None
+
+# ----------------------------------------------------------------- reinicio
+
+_CAUSES = {}
+for _name in ("PWRON_RESET", "HARD_RESET", "WDT_RESET", "DEEPSLEEP_RESET", "SOFT_RESET"):
+    _v = getattr(machine, _name, None)
+    if _v is not None:
+        _CAUSES[_v] = _name.lower().replace("_reset", "")
+
+hw = "unknown"
+app = "none"
+_UNEXPECTED = ("mem_low", "crash", "sync_crash", "hard?", "wdt")
+
+
+def begin():
+    """Leer el motivo y dejar en la RTC solo las claves persistentes."""
+    global hw, app
+    c = machine.reset_cause()
+    hw = _CAUSES.get(c, "unknown(%d)" % c)
+    st = rtcstate.read() if hw != "pwron" else {}
+    why = st.pop("why", None)
+    risk = st.pop("risk", None)
+    st.pop("sync", None)
+    st.pop("sr", None)
+    if why:
+        app = why
+    elif risk:
+        app = "%s@%s" % ("hard" if hw == "hard" else hw, risk)
+    elif hw == "hard":
+        app = "hard?"
+    elif hw == "wdt":
+        app = "wdt"
+    rtcstate.write(st)
+
+
+def unexpected():
+    """True si el reinicio anterior fue anómalo (para avisar por Telegram)."""
+    return app in _UNEXPECTED or "@" in app
+
+
+def risk(op):
+    """Marca una operación riesgosa en curso (None = terminó)."""
+    rtcstate.update(risk=op)
+
+
+def restart(why, **extra):
+    """Reinicio planeado: guarda el motivo y llama a machine.reset() (no retorna)."""
+    rtcstate.update(why=why, risk=None, **extra)
+    log.warn("sys", "reinicio planeado: %s", why)
+    import time
+
+    time.sleep_ms(200)
+    machine.reset()
+
+
+# ----------------------------------------------------------------- watchdog
+
+_wdt = None
+
+
+def wdt_start(timeout_ms):
+    """⚠ En ESP32 el WDT no se puede detener y sobrevive al soft reboot."""
+    global _wdt
+    if _wdt is None:
+        _wdt = machine.WDT(timeout=timeout_ms)
+
+
+def feed():
+    if _wdt is not None:
+        _wdt.feed()
+
+
+# ----------------------------------------------------------------- memoria
 
 stages = []         # [(etapa, gc_free, idf_free, idf_largest, heap_est)] al arrancar
 marks = []          # fotos a los config.MEM_MARKS_S segundos
@@ -35,8 +122,7 @@ _idf_low = False
 def idf():
     """(libre, bloque_mayor, mínimo_histórico) del heap de datos de ESP-IDF.
 
-    El mínimo es la SUMA de los mínimos de cada región, que pueden haber
-    ocurrido en momentos distintos: es una cota inferior (pesimista).
+    El mínimo es la SUMA de los mínimos de cada región (cota pesimista).
     """
     if esp32 is None:
         return 0, 0, 0
@@ -65,7 +151,6 @@ def snapshot(collect=True):
 
 
 def _watch_growth(s):
-    """Detecta saltos del montón de Python (≥ 8 KB) y los registra."""
     global _last_heap, growths
     h = s["gc_heap_est"]
     if _last_heap is not None and h > _last_heap + 8192:
@@ -109,15 +194,15 @@ def check():
         log.error("mem", "crítica: gc libre %d (%d/%d)", s["gc_free"], _critical,
                   config.MEM_CRITICAL_CHECKS)
         if _critical >= config.MEM_CRITICAL_CHECKS:
-            reset.restart("mem_low")
+            restart("mem_low")
     else:
         _critical = 0
         if s["gc_free"] < config.MEM_WARN_BYTES:
             log.warn("mem", "baja: gc libre %d", s["gc_free"])
     low = s["idf_free"] < config.IDF_WARN_BYTES
-    if low != _idf_low:   # solo al cruzar el umbral, para no llenar el log
+    if low != _idf_low:   # solo al cruzar el umbral
         _idf_low = low
-        fn = log.warn if low else log.info
-        fn("mem", "ESP-IDF %s: libre %d, bloque %d", "bajo" if low else "recuperado",
-           s["idf_free"], s["idf_largest"])
+        (log.warn if low else log.info)("mem", "ESP-IDF %s: libre %d, bloque %d",
+                                        "bajo" if low else "recuperado",
+                                        s["idf_free"], s["idf_largest"])
     return s

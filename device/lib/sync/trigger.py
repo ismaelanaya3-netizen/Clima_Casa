@@ -1,0 +1,75 @@
+# trigger.py — Envío por reinicio, lado del MODO NORMAL.
+#
+# Los envíos HTTPS no caben en la RAM con BLE encendido (sonda TLS: OSError 12
+# en todos los intentos) y apagar/encender BLE cuelga la tarjeta. Por eso cada
+# envío es un ARRANQUE APARTE: se escribe sync=1 en la memoria RTC y se llama a
+# machine.reset(); main.py ve la marca, la borra y corre sync/runner.py (sin
+# BLE ni web), que al terminar reinicia en modo normal.
+#
+# Cuándo:
+#   - cada config.SYNC_EVERY_S, justo DESPUÉS de guardar el registro que cierra
+#     la hora (así el reinicio no corta una ventana a medias);
+#   - urgente (alertas, fase 5): request_urgent(), como mucho uno cada
+#     config.SYNC_URGENT_MIN_S. La histéresis del umbral va en el evaluador de
+#     alertas (fase 5), para que un valor que oscila no dispare otra petición.
+import config
+from system import health, log, rtcstate, wifi
+
+LAST_FILE = "/sync_last.json"
+last = None        # resultado del último modo envío (dict de /sync_last.json)
+
+
+def load_last():
+    """Lee y resume por serial el resultado del último modo envío."""
+    global last
+    try:
+        import json
+
+        with open(LAST_FILE) as f:
+            last = json.load(f)
+    except (OSError, ValueError):
+        last = None
+        return
+    steps = last.get("steps") or []
+    ok = sum(1 for s in steps if s.get("ok"))
+    log.info("sync", "último modo envío (%s): %d/%d conexiones OK en %d ms%s", last.get("reason"),
+             ok, len(steps), last.get("elapsed_ms") or 0,
+             (" — " + last["error"]) if last.get("error") else "")
+    for s in steps:
+        log.info("sync", "  %s %s %s ms | idf %s, bloque %s | %s", s.get("host"),
+                 "OK" if s.get("ok") else "FALLÓ", s.get("ms"), s.get("idf_free"),
+                 s.get("idf_largest"), (s.get("detail") or "")[:48])
+
+
+def _go(reason, **extra):
+    log.warn("sync", "reinicio en modo envío (%s)", reason)
+    health.restart("sync_req", sync=1, sr=reason, **extra)
+
+
+def after_record(rec_ts):
+    """Llamar tras guardar cada registro. Reinicia en modo envío si toca."""
+    if not config.SYNC_ENABLED or not wifi.connected():
+        return False
+    if (rec_ts + config.AGG_WINDOW_S) % config.SYNC_EVERY_S:
+        return False
+    _go("hourly")
+    return True
+
+
+def request_urgent(now_ts):
+    """Envío inmediato (alertas). False si el límite de frecuencia lo impide."""
+    if not config.SYNC_ENABLED:
+        return False
+    try:
+        lu = int(rtcstate.read().get("lu") or 0)
+    except ValueError:
+        lu = 0
+    if lu and now_ts - lu < config.SYNC_URGENT_MIN_S:
+        log.info("sync", "envío urgente omitido: el anterior fue hace %d s", now_ts - lu)
+        return False
+    _go("urgent", lu=now_ts)
+    return True
+
+
+def request_manual():
+    _go("manual")

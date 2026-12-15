@@ -9,7 +9,7 @@ import config
 from core import clock, timeutil
 from core.channels import format_mac
 from core.latest import build_latest
-from system import log, mem, reset
+from system import health, log
 from web.jsonstream import Lazy, chunks
 
 _JSON = "application/json"
@@ -17,15 +17,17 @@ _HDR = [("Cache-Control", "no-store"), ("Access-Control-Allow-Origin", "*")]
 
 channels = None
 table = None
+store = None        # storage.store.Store; None = sin almacenamiento
 rtd = None          # lista de rtd.manager.RtdChannel; None = sin PT100
 rtd_state = "not_started"
 
 
-def setup(chs, sensor_table, rtd_samples=None):
-    global channels, table, rtd
+def setup(chs, sensor_table, rtd_samples=None, data_store=None):
+    global channels, table, rtd, store
     channels = chs
     table = sensor_table
     rtd = rtd_samples
+    store = data_store
 
 
 def latest_dict():
@@ -61,6 +63,16 @@ def _rtd():
     return [r.as_dict(now) for r in rtd]
 
 
+def _storage():
+    if store is None:
+        return None
+    st = store.stats()
+    cur = store.cursor()
+    st["cursor"] = cur or None
+    st["pending"] = store.count_after(cur)
+    return st
+
+
 def _status_items():
     """Pares (sección, valor) de /api/status, calculados uno a uno."""
     # Módulos con hardware: se importan aquí para que latest() sea probable en CPython.
@@ -70,12 +82,12 @@ def _status_items():
 
     yield "fw", config.FW_VERSION
     yield "uptime_s", clock.uptime_s()
-    yield "reset", {"hw": reset.hw, "app": reset.app, "unexpected": reset.unexpected()}
-    m = mem.snapshot()
-    m["growths"] = mem.growths
+    yield "reset", {"hw": health.hw, "app": health.app, "unexpected": health.unexpected()}
+    m = health.snapshot()
+    m["growths"] = health.growths
     m["stages"] = [{"stage": n, "gc_free": g, "idf_free": i, "idf_largest": b, "gc_heap_est": h}
-                   for n, g, i, b, h in mem.stages]
-    m["marks"] = mem.marks
+                   for n, g, i, b, h in health.stages]
+    m["marks"] = health.marks
     yield "mem", m
     m = None
     yield "wifi", {"state": wifi.state, "connected": wifi.connected(), "ip": wifi.ip(),
@@ -86,20 +98,17 @@ def _status_items():
                    "last_ntp": ntp.last_sync or None, "ntp_syncs": ntp.syncs,
                    "ntp_host": ntp.last_host, "ntp_failures": ntp.failures}
     ble = scanner.stats.as_dict()
-    ble["paused"] = scanner.paused()
-    ble["powered"] = scanner.powered()
     ble["sensors"] = len(table)
     yield "ble", ble
     ble = None
     yield "sensors", _sensors(clock.ms())
     yield "rtd", _rtd()
     yield "http", server.stats()
-    if config.TLS_PROBE_ENABLED:
-        from system import tlsprobe
+    yield "storage", _storage()
+    from sync import trigger
 
-        yield "tls_probe", tlsprobe.status()
-    else:
-        yield "tls_probe", {"enabled": False}
+    yield "sync", {"enabled": config.SYNC_ENABLED, "dry_run": config.SYNC_DRY_RUN,
+                   "verify": config.SYNC_TLS_VERIFY, "last": trigger.last}
     yield "events", [{"up": u, "ts": t or None, "lvl": log.level_name(lv), "msg": msg}
                      for u, t, lv, msg in log.events()]
 

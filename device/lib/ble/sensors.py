@@ -20,6 +20,7 @@ class SensorState:
         self.packets = 0         # paquetes distintos
         self.adverts = 0         # anuncios (con duplicados)
         self.last_pid = None
+        self.seeded = False      # valor precargado del último registro (sin RSSI)
 
 
 class SensorTable:
@@ -54,10 +55,23 @@ class SensorTable:
         self._items[mac] = s
         return s
 
+    def seed(self, mac, temp_c100, hum_p100, at_ms):
+        """Precarga un valor guardado (tras un reinicio). No pisa datos reales."""
+        s = self._slot(mac)
+        if s.packets:
+            return False
+        s.temp_c100 = temp_c100
+        s.hum_p100 = hum_p100
+        s.last_value_ms = s.last_rx_ms = at_ms
+        s.rssi = None
+        s.seeded = True
+        return True
+
     def update(self, mac, rssi, reading, now_ms):
         """Aplica una lectura BTHome. True si fue un paquete nuevo."""
         s = self._slot(mac)
         s.rssi = rssi
+        s.seeded = False
         s.last_rx_ms = now_ms
         s.adverts += 1
 

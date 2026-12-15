@@ -7,8 +7,13 @@
 #   - el botón BOOT (GPIO0) NO está presionado.
 # Además hay una ventana de 2 s al inicio para interrumpir con Ctrl-C.
 #
-# Si la aplicación termina con un error, se guarda en /lasterror.txt y se
-# reinicia (machine.reset) a los 10 s.
+# MODO ENVÍO: si la memoria RTC trae sync=1, se BORRA la marca (y se deja
+# risk=sync) antes de intentar nada y se corre sync/runner.py en vez de la
+# aplicación: pase lo que pase (éxito, error, cuelgue o WDT), el siguiente
+# arranque es normal.
+#
+# Si la aplicación termina con un error, se guarda en /lasterror.txt, se anota
+# why=crash en la RTC y se reinicia (machine.reset) a los 10 s.
 import time
 
 import machine
@@ -42,13 +47,53 @@ def _save_error(exc):
     sys.print_exception(exc)
 
 
+def _sync_requested():
+    try:
+        from system import rtcstate
+
+        if rtcstate.read().get("sync") != "1":
+            return False
+        # ANTES de intentar el envío; why (sync_req) se borra para que un cuelgue
+        # o el WDT se informen como hard@sync… / wdt@sync…
+        rtcstate.update(sync=None, why=None, risk="sync")
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _fail(why, exc):
+    _save_error(exc)
+    print("[main] error (%s); reinicio en 10 s" % why)
+    try:
+        from system import rtcstate
+
+        rtcstate.update(why=why, risk=None)
+    except Exception:  # noqa: BLE001
+        pass
+    time.sleep(10)
+    machine.reset()
+
+
 print("\n[main] clima-casa: %d s para Ctrl-C o BOOT (modo seguro)…" % WINDOW_S)
 time.sleep(WINDOW_S)
 reason = _safe_reason()
 
 if reason:
+    try:
+        from system import rtcstate
+
+        rtcstate.update(sync=None)    # un envío pendiente no espera al modo seguro
+    except Exception:  # noqa: BLE001
+        pass
     print("[main] MODO SEGURO (%s): la aplicación NO arranca. REPL libre." % reason)
     print("[main] Para salir: borrar %s y machine.reset() (o tools/deploy.py run)." % SAFE_FLAG)
+elif _sync_requested():
+    try:
+        from sync import runner
+
+        runner.run()          # termina con machine.reset()
+    except Exception as e:  # noqa: BLE001
+        _fail("sync_crash", e)
 else:
     try:
         import app
@@ -58,11 +103,4 @@ else:
         print("[main] interrumpido (Ctrl-C). ⚠ El watchdog sigue activo: la tarjeta")
         print("[main] se reiniciará sola. Para trabajar en el REPL: tools/deploy.py safe")
     except Exception as e:  # noqa: BLE001 — cualquier error de la aplicación
-        _save_error(e)
-        print("[main] error en la aplicación; reinicio en 10 s")
-        try:
-            machine.RTC().memory(b"cc:crash")  # lo lee system/reset.py
-        except Exception:
-            pass
-        time.sleep(10)
-        machine.reset()
+        _fail("crash", e)

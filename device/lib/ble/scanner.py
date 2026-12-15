@@ -6,10 +6,10 @@
 # bthome.parse y actualiza la SensorTable. Si el anillo se llena, el anuncio
 # se descarta y se cuenta en "dropped" (pvvx repite cada medición varias veces).
 #
-# pause()/resume(): detiene/reanuda el escaneo (gap_scan(None)); NimBLE sigue
-# activo y conserva su memoria.
-# power_off()/power_on(): apaga/enciende BLE (active(False/True)); libera la
-# memoria de NimBLE en ESP-IDF. Lo usan la sonda TLS y (tentativo) la fase 5.
+# BLE se enciende UNA vez por arranque y nunca se apaga: en MicroPython
+# v1.22.1, alternar active(False)/active(True) colgó la tarjeta (Guru
+# Meditation) al tercer ciclo en todas las pruebas de la sonda TLS. Los envíos
+# HTTPS se hacen en un arranque aparte sin BLE (sync/runner.py).
 import asyncio
 
 import bluetooth
@@ -31,8 +31,6 @@ _ring = [bytearray(_SLOT) for _ in range(config.BLE_RING_SLOTS)]
 _head = 0                # próxima ranura que escribe la IRQ
 _tail = 0                # próxima ranura que lee la tarea
 _scanning = False
-_paused = False
-_powered = False
 
 
 class Stats:
@@ -91,71 +89,14 @@ def _start_scan():
 
 
 def start(sensor_table):
-    global _ble, table, _powered
+    global _ble, table
     table = sensor_table
     _ble = bluetooth.BLE()
     _ble.active(True)
     _ble.irq(_irq)
-    _powered = True
     _start_scan()
     log.info("ble", "escaneo pasivo: intervalo %d ms, ventana %d ms",
              config.BLE_SCAN_INTERVAL_US // 1000, config.BLE_SCAN_WINDOW_US // 1000)
-
-
-def pause():
-    global _paused, _scanning
-    _paused = True
-    if _ble is not None and _scanning:
-        _ble.gap_scan(None)
-        _scanning = False
-
-
-def resume():
-    global _paused
-    if not _powered:
-        power_on()
-        return
-    _paused = False
-    if _ble is not None and not _scanning:
-        _start_scan()
-
-
-def paused():
-    return _paused
-
-
-def powered():
-    return _powered
-
-
-def power_off():
-    """Apaga BLE por completo (libera NimBLE). La tarea no relanza el escaneo."""
-    global _powered, _scanning, _paused
-    _paused = True
-    if _ble is None or not _powered:
-        return
-    try:
-        if _scanning:
-            _ble.gap_scan(None)
-    except OSError:
-        pass
-    _scanning = False
-    _ble.active(False)
-    _powered = False
-
-
-def power_on():
-    """Enciende BLE y reanuda el escaneo."""
-    global _powered, _paused
-    if _ble is None:
-        return
-    if not _powered:
-        _ble.active(True)
-        _ble.irq(_irq)
-        _powered = True
-    _paused = False
-    if not _scanning:
-        _start_scan()
 
 
 def _drain(now_ms):
@@ -189,7 +130,7 @@ def summary():
 async def task():
     while True:
         _drain(clock.ms())
-        if not _paused and _powered and not _scanning and _ble is not None:
+        if not _scanning and _ble is not None:
             stats.restarts += 1
             log.warn("ble", "el escaneo se detuvo; relanzando")
             try:

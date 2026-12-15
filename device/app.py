@@ -1,23 +1,28 @@
 # app.py — Aplicación Clima Casa (MicroPython 1.22). La arranca main.py.
 #
-# Tareas asyncio: PT100, WiFi, NTP, escaneo BLE, servidor web, memoria y LED. El lazo
+# Tareas asyncio: PT100, WiFi, NTP, escaneo BLE, servidor web, registro de
+# 5 min en flash, memoria y LED. Cada hora (si config.SYNC_ENABLED) se reinicia
+# en MODO ENVÍO (sync/): un arranque aparte sin BLE ni web. El lazo
 # principal alimenta el watchdog cada segundo e imprime una línea de estado
 # cada config.STATUS_LOG_S.
 #
-# ⚠ Cualquier llamada bloqueante (ntptime, y en la fase 5 requests con
-# DNS + TLS + redirección 302) CONGELA todo el lazo mientras dura: no se
-# atiende la web ni se vacía la cola BLE. Por eso el WDT es de
-# config.WDT_TIMEOUT_MS (≥ 60 s) y se alimenta antes y después de cada una.
+# ⚠ Cualquier llamada bloqueante (ntptime: DNS + UDP) CONGELA todo el lazo
+# mientras dura: no se atiende la web ni se vacía la cola BLE. Por eso el WDT
+# es de config.WDT_TIMEOUT_MS (≥ 60 s) y se alimenta antes y después de cada
+# una. Los envíos HTTPS ya no corren aquí: van en el modo envío.
 import asyncio
 import gc
 
 import config
 from ble import scanner
 from ble.sensors import SensorTable
-from core import clock, timeutil
+from core import aggregate, clock, timeutil
 from core.channels import Channels, format_mac
 from rtd import manager as rtd
-from system import led, log, mem, ntp, reset, wdt, wifi
+from storage import record
+from storage.store import Store
+from sync import trigger
+from system import health, led, log, ntp, wifi
 from web import api, server
 
 try:
@@ -29,7 +34,7 @@ except ImportError:
 async def _mem_task():
     while True:
         await asyncio.sleep(config.MEM_CHECK_S)
-        mem.check()
+        health.check()
 
 
 def _led_pattern():
@@ -41,7 +46,7 @@ def _led_pattern():
 
 
 def _status_line(channels, table):
-    m = mem.snapshot()
+    m = health.snapshot()
     ts = timeutil.now_unix()
     log.info("estado", "up %ds | gc vivo %d, montón ~%d | idf %d, bloque %d (mín %d) | wifi %s | %s",
              clock.uptime_s(), m["gc_alloc"], m["gc_heap_est"], m["idf_free"],
@@ -51,12 +56,62 @@ def _status_line(channels, table):
     now = clock.ms()
     for s in table.values():
         c = channels.by_mac(s.mac)
-        log.info("estado", "  %s %-16s T %s H %s bat %s RSSI %d hace %ds",
+        log.info("estado", "  %s %-16s T %s H %s bat %s RSSI %s hace %ds%s",
                  format_mac(s.mac), c.id if c is not None else "(sin asignar)",
                  "%.2f" % (s.temp_c100 / 100) if s.temp_c100 is not None else "-",
                  "%.1f" % (s.hum_p100 / 100) if s.hum_p100 is not None else "-",
                  s.battery if s.battery is not None else "-", s.rssi,
-                 (now - s.last_rx_ms) // 1000)
+                 (now - s.last_rx_ms) // 1000, " (precargado)" if s.seeded else "")
+
+
+def _open_store(n_ble, n_rtd):
+    try:
+        st = Store(config.STORE_DIR, n_ble, n_rtd, config.STORE_DAYS, config.STORE_MIN_FREE_KB)
+        s = st.stats()
+        log.info("store", "%d días, %d registros, %d KB libres, pendientes de envío %d",
+                 s["days"], s["records"], s["free_kb"], st.count_after(st.cursor()))
+        return st
+    except Exception as e:  # noqa: BLE001 — sin flash la página en vivo sigue
+        log.error("store", "no arrancó: %r", e)
+        return None
+
+
+def _seed(ble, table, store, n_rtd):
+    """Precarga la tabla BLE con el último registro (evita "sin datos" tras reiniciar)."""
+    now = timeutil.now_unix()
+    rec = store.last() if store is not None and now else None
+    if rec is None:
+        return
+    age = now - record.ts_of(rec) - config.AGG_WINDOW_S   # fin de la ventana
+    if age > config.SENSOR_STALE_S:
+        return
+    age = age if age > 0 else 0
+    n = aggregate.seed(ble, table, rec, n_rtd, clock.ms() - age * 1000)
+    if n:
+        log.info("store", "%d sensores BLE precargados del último registro (hace %d s)", n, age)
+
+
+async def _store_task(ble, rtd_chs, table, samples, store):
+    agg = aggregate.Aggregator(len(ble), len(rtd_chs), config.AGG_WINDOW_S)
+    fresh_ms = config.AGG_FRESH_S * 1000
+    while True:
+        await asyncio.sleep(config.AGG_SAMPLE_S)
+        ts = timeutil.now_unix()
+        if not ts:
+            continue    # sin hora válida no se guarda nada
+        t_ble, h_ble, t_rtd = aggregate.sample(ble, rtd_chs, table, samples, clock.ms(), fresh_ms)
+        rec = agg.add(ts, t_ble, h_ble, t_rtd)
+        if rec is None:
+            continue
+        health.feed()
+        try:
+            store.append(rec)
+        except Exception as e:  # noqa: BLE001 — flash llena o dañada: se sigue en vivo
+            log.error("store", "no se pudo guardar: %r", e)
+            continue
+        finally:
+            health.feed()
+        trigger.after_record(record.ts_of(rec))
 
 
 async def main():
@@ -65,12 +120,15 @@ async def main():
         gc.threshold(config.GC_THRESHOLD_BYTES)
     except Exception:  # noqa: BLE001
         pass
-    reset.begin()
+    health.begin()
     log.info("sys", "%s %s | reinicio: hw=%s app=%s", config.FW_NAME, config.FW_VERSION,
-             reset.hw, reset.app)
-    mem.stage("arranque")
+             health.hw, health.app)
+    if health.unexpected():
+        log.warn("sys", "el reinicio anterior fue ANÓMALO (%s): ver TROUBLESHOOTING", health.app)
+    trigger.load_last()
+    health.stage("arranque")
 
-    wdt.start(config.WDT_TIMEOUT_MS)
+    health.wdt_start(config.WDT_TIMEOUT_MS)
     log.info("sys", "watchdog activo: %d s", config.WDT_TIMEOUT_MS // 1000)
 
     channels = Channels(config.CHANNELS)
@@ -82,8 +140,12 @@ async def main():
         log.error("rtd", "no arrancó: %r", e)
         samples = None
         api.rtd_state = "error"
-    api.setup(channels, table, samples)
-    mem.stage("rtd")
+    ble, rtd_chs = aggregate.layout(channels)
+    store = _open_store(len(ble), len(rtd_chs))
+    if store is not None:
+        _seed(ble, table, store, len(rtd_chs))
+    api.setup(channels, table, samples, store)
+    health.stage("rtd")
 
     if secrets is None or not getattr(secrets, "WIFI_SSID", ""):
         log.error("wifi", "falta secrets.py con WIFI_SSID/WIFI_PASS (ver secrets_example.py)")
@@ -91,32 +153,34 @@ async def main():
         wifi.init()
         asyncio.create_task(wifi.task(secrets.WIFI_SSID, secrets.WIFI_PASS))
         asyncio.create_task(ntp.task())
-    mem.stage("wifi")
+    health.stage("wifi")
 
     try:
+        health.risk("ble_init")       # un cuelgue aquí se informa como hard@ble_init
         scanner.start(table)
         asyncio.create_task(scanner.task())
     except Exception as e:  # noqa: BLE001 — sin BLE la web y la hora siguen
         log.error("ble", "no arrancó: %r", e)
-    mem.stage("ble")
+    finally:
+        health.risk(None)
+    health.stage("ble")
 
     api.register(server.routes)
     await server.start()
-    mem.stage("web")
+    health.stage("web")
 
-    if config.TLS_PROBE_ENABLED:
-        from system import tlsprobe  # solo se carga (y ocupa RAM) si está activada
-
-        asyncio.create_task(tlsprobe.task())
-        log.warn("tls", "sonda TLS ACTIVADA: bloquea el lazo varios segundos cada %d s",
-                 config.TLS_PROBE_EVERY_S)
+    if store is not None:
+        asyncio.create_task(_store_task(ble, rtd_chs, table, samples, store))
+    if config.SYNC_ENABLED:
+        log.info("sync", "modo envío cada %d s (%s)", config.SYNC_EVERY_S,
+                 "solo prueba TLS" if config.SYNC_DRY_RUN else "envío real")
     asyncio.create_task(_mem_task())
     asyncio.create_task(led.task())
 
     last_status = clock.ms()
     while True:
         clock.update()
-        wdt.feed()
+        health.feed()
         led.pattern = _led_pattern()
         if clock.ms() - last_status >= config.STATUS_LOG_S * 1000:
             last_status = clock.ms()

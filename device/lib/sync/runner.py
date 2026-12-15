@@ -1,0 +1,203 @@
+# runner.py — MODO ENVÍO: un arranque aparte, sin BLE ni web, para HTTPS.
+#
+# Lo llama main.py cuando la RTC trae sync=1 (y ya la borró: pase lo que pase,
+# el siguiente arranque es normal). Código síncrono y con lo mínimo importado
+# (WiFi, almacenamiento de lectura, ssl) para que el montón de Python se quede
+# en sus 56 KB iniciales y ESP-IDF tenga sitio para TLS.
+#
+# Garantías:
+#   - WDT de config.SYNC_MAX_S que NUNCA se alimenta: es el tope total. Si se
+#     excede, la tarjeta se reinicia en modo normal y los datos siguen en la
+#     cola de flash (registros con ts > cursor) para el ciclo siguiente.
+#   - Antes de cada paso riesgoso se escribe risk=<paso> en la RTC: si hay un
+#     cuelgue, el arranque normal lo informa como "hard@sync:tls:<host>".
+#   - Termina SIEMPRE con machine.reset() y why=sync_ok/sync_fail/sync_err.
+#
+# Fase 3 (config.SYNC_DRY_RUN = True): no envía datos. Conecta por TLS a cada
+# host de config.SYNC_TEST_HOSTS (HEAD /), mide la memoria antes de cada
+# handshake y cuenta los registros pendientes. El resultado queda en
+# /sync_last.json y el arranque normal lo resume por serial y en /api/status.
+# La fase 5 agrega aquí los envíos (Apps Script y Telegram) y mueve el cursor.
+import gc
+import time
+
+import machine
+
+import config
+from core import timeutil
+from system import rtcstate
+
+try:
+    import esp32
+except ImportError:
+    esp32 = None
+
+_t0 = time.ticks_ms()
+_ca_cache = {}
+
+
+def _elapsed():
+    return time.ticks_diff(time.ticks_ms(), _t0)
+
+
+def _say(fmt, *args):
+    print("[sync] " + (fmt % args if args else fmt))
+
+
+def _mem():
+    gc.collect()
+    free = big = low = 0
+    if esp32 is not None:
+        for _t, f, b, m in esp32.idf_heap_info(esp32.HEAP_DATA):
+            free += f
+            low += m
+            if b > big:
+                big = b
+    return {"idf_free": free, "idf_largest": big, "idf_min_free": low,
+            "gc_alloc": gc.mem_alloc()}
+
+
+def _wifi():
+    import network
+
+    import secrets
+
+    w = network.WLAN(network.STA_IF)
+    w.active(True)
+    if not w.isconnected():
+        w.connect(secrets.WIFI_SSID, secrets.WIFI_PASS)
+    t = time.ticks_ms()
+    while not w.isconnected():
+        if time.ticks_diff(time.ticks_ms(), t) > config.SYNC_WIFI_TIMEOUT_S * 1000:
+            raise OSError("WiFi sin conexión tras %d s" % config.SYNC_WIFI_TIMEOUT_S)
+        time.sleep_ms(100)
+    return w
+
+
+def _ensure_time():
+    """Con hora válida no hace nada (la RTC la conserva tras machine.reset())."""
+    if timeutil.now_unix():
+        return True
+    import ntptime
+
+    ntptime.timeout = config.NTP_TIMEOUT_S
+    for host in config.NTP_HOSTS:
+        ntptime.host = host
+        try:
+            ntptime.settime()
+            if timeutil.now_unix():
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
+def _ca(name):
+    if name not in _ca_cache:
+        with open("/certs/%s.pem" % name, "rb") as f:
+            _ca_cache[name] = f.read()
+    return _ca_cache[name]
+
+
+def tls_head(host, ca, verify):
+    """HEAD / por HTTPS. → dict con resultado y memoria antes del handshake."""
+    import socket
+    import ssl
+
+    r = {"host": host, "verify": verify}
+    s = None
+    try:
+        kw = {"server_hostname": host}
+        if verify:
+            kw["cert_reqs"] = ssl.CERT_REQUIRED
+            kw["cadata"] = _ca(ca)
+        addr = socket.getaddrinfo(host, 443, 0, socket.SOCK_STREAM)[0][-1]
+        r.update(_mem())             # memoria justo antes del handshake
+        t = time.ticks_ms()
+        s = socket.socket()
+        s.settimeout(config.SYNC_TLS_TIMEOUT_S)
+        s.connect(addr)
+        s = ssl.wrap_socket(s, **kw)
+        s.write(b"HEAD / HTTP/1.0\r\nHost: " + host.encode() + b"\r\nConnection: close\r\n\r\n")
+        line = (s.read(48) or b"").split(b"\r\n", 1)[0].decode()
+        r["ms"] = time.ticks_diff(time.ticks_ms(), t)
+        r["ok"] = line.startswith("HTTP/")
+        r["detail"] = line
+    except Exception as e:  # noqa: BLE001 — OSError(12) sin memoria, ValueError de verificación…
+        r["ok"] = False
+        r["detail"] = repr(e)[:100]
+    finally:
+        if s is not None:
+            try:
+                s.close()
+            except Exception:  # noqa: BLE001
+                pass
+    r["idf_min_after"] = _mem()["idf_min_free"]
+    return r
+
+
+def _pending():
+    from storage.store import Store
+
+    n_ble = sum(1 for c in config.CHANNELS if c[2] == "ble")
+    st = Store(config.STORE_DIR, n_ble, len(config.CHANNELS) - n_ble, config.STORE_DAYS)
+    cur = st.cursor()
+    return cur, st.count_after(cur)
+
+
+def _save(res):
+    try:
+        import json
+
+        with open("/sync_last.json", "w") as f:
+            json.dump(res, f)
+    except Exception as e:  # noqa: BLE001
+        _say("no se pudo guardar el resultado: %r", e)
+
+
+def run():
+    machine.WDT(timeout=config.SYNC_MAX_S * 1000)    # tope total: no se alimenta
+    st = rtcstate.read()
+    res = {"reason": st.get("sr", "?"), "dry": config.SYNC_DRY_RUN,
+           "verify": config.SYNC_TLS_VERIFY, "steps": [], "mem": {}}
+    why = "sync_err"
+    _say("modo envío (%s): tope %d s, sin BLE ni web", res["reason"], config.SYNC_MAX_S)
+    try:
+        res["mem"]["boot"] = _mem()
+        rtcstate.update(risk="sync:wifi")
+        _wifi()
+        res["mem"]["wifi"] = _mem()
+        _say("WiFi en %d ms | idf %d, bloque %d", _elapsed(), res["mem"]["wifi"]["idf_free"],
+             res["mem"]["wifi"]["idf_largest"])
+        rtcstate.update(risk="sync:ntp")
+        res["time_ok"] = _ensure_time()
+        res["ts"] = timeutil.now_unix() or None
+        rtcstate.update(risk="sync:flash")
+        res["cursor"], res["pending"] = _pending()
+        _say("pendientes: %d registros", res["pending"])
+        budget = (config.SYNC_MAX_S - config.SYNC_TLS_TIMEOUT_S - 5) * 1000
+        for host, ca in config.SYNC_TEST_HOSTS:
+            if _elapsed() > budget:
+                res["steps"].append({"host": host, "ok": False, "detail": "sin tiempo"})
+                continue
+            if config.SYNC_TLS_VERIFY and not res["time_ok"]:
+                # sin hora no se puede validar la vigencia del certificado: no
+                # se desactiva la verificación en silencio
+                res["steps"].append({"host": host, "ok": False, "detail": "sin hora válida"})
+                continue
+            rtcstate.update(risk="sync:tls:" + host)
+            r = tls_head(host, ca, config.SYNC_TLS_VERIFY)
+            res["steps"].append(r)
+            _say("%s %s en %s ms | idf %s, bloque %s, mín después %s | %s", host,
+                 "OK" if r["ok"] else "FALLÓ", r.get("ms"), r.get("idf_free"),
+                 r.get("idf_largest"), r.get("idf_min_after"), r["detail"][:48])
+        why = "sync_ok" if all(s.get("ok") for s in res["steps"]) else "sync_fail"
+    except Exception as e:  # noqa: BLE001
+        res["error"] = repr(e)[:100]
+        _say("error: %s", res["error"])
+    res["elapsed_ms"] = _elapsed()
+    _save(res)
+    _say("fin (%s) en %d ms; reinicio en modo normal", why, res["elapsed_ms"])
+    rtcstate.update(why=why, risk=None, sr=None)
+    time.sleep_ms(100)
+    machine.reset()
