@@ -264,6 +264,20 @@ def main():
     ap.add_argument("--no-mpy", action="store_true", help="subir .py sin compilar")
     a = ap.parse_args()
 
+    import importlib.util
+
+    if importlib.util.find_spec("mpremote") is None:
+        raise SystemExit(
+            "Falta mpremote en este Python (%s).\nInstálalo en ESTE intérprete:\n"
+            "  \"%s\" -m pip install -r tools/requirements.txt\n"
+            "o ejecuta deploy.py con el Python donde ya está instalado." % (sys.executable,
+                                                                         sys.executable))
+    if a.action == "deploy" and not a.no_mpy and find_mpy_cross()[0] is None:
+        raise SystemExit(
+            "Falta mpy-cross 1.22 en este Python (%s). Subir .py sin compilar gasta más RAM\n"
+            "al importar (y en esta tarjeta la RAM es el límite). Instálalo:\n"
+            "  \"%s\" -m pip install mpy-cross==1.22.2\n"
+            "o usa --no-mpy para subir .py a propósito." % (sys.executable, sys.executable))
     print("Puerto: %s  (⚠ cierra Thonny antes de continuar)" % a.port)
     if a.action == "deploy":
         deploy(a.port, not a.no_mpy)
