@@ -74,7 +74,8 @@ const $=id=>document.getElementById(id), TZ='America/Bogota';
 const PL=['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4ce2','#ec4647'],
       PD=['#338ced','#e76624','#00a888','#d28e05','#e24d8b','#0aac23','#9887ef','#eb6263'];
 const dark=matchMedia('(prefers-color-scheme: dark)'), css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const TH_LABEL={baby_amber:'Bebé: ámbar desde (°C)',baby_red:'Bebé: rojo sobre (°C)',vent_margin:'Ventilar: margen (°C)',
+const TH_LABEL={baby_amber:'Bebé: ámbar desde (°C)',baby_red:'Bebé: rojo sobre (°C)',
+  adult_amber:'Adultos: ámbar desde (°C)',adult_red:'Adultos: rojo desde (°C)',vent_margin:'Ventilar: margen (°C)',
   alert_t_on:'Alerta T: activa en (°C)',alert_t_off:'Alerta T: libera en (°C)',alert_min_s:'Alerta T: tras (s)',
   alert_cooldown_s:'Entre avisos (s)',stale_alert_s:'Sensor sin datos (s)',bat_low:'Batería baja (%)'};
 let CH=null,ORDER=[],KIND={},NAME={},LAST=null,HIST=null,chart=null,range='24h',vr='t';
@@ -100,6 +101,14 @@ function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=
 function tag(st,txt){const t=el('div','tag'),d=el('span','dot');d.style.background=css('--'+st);t.append(d,txt);return t}
 
 // ------------------------------------------------------------------ en vivo
+// Confort: BABY_ID con umbrales de bebé (rojo POR ENCIMA de baby_red); los
+// demás BLE con umbrales de adulto (ámbar y rojo DESDE el valor). PT100: nada.
+function comfort(c){
+  if(c.t==null||KIND[c.id]!=='ble')return null;const th=CH.thresholds;
+  if(c.id===CH.baby)return c.t>th.baby_red?['bad','Caliente']:c.t>=th.baby_amber?['warn','Tibio']:['good','Fresco'];
+  if(th.adult_red==null||th.adult_amber==null)return null;
+  return c.t>=th.adult_red?['bad','Caliente']:c.t>=th.adult_amber?['warn','Tibio']:['good','Fresco'];
+}
 function card(c,d){
   const e=el('div','box c');
   if(!c.ok)e.classList.add('stale');
@@ -108,10 +117,8 @@ function card(c,d){
   // "Caliente" no empuja las líneas de abajo ni desalinea la fila.
   if(implausible(c.id,c.t)){const r=tRange(c.id);e.style.borderLeftColor=css('--warn');
     const g=tag('warn','Fuera de rango');g.title='Rango del canal: '+r[0]+' a '+r[1]+' °C (Configuración)';e.append(g)}
-  else if(c.id===CH.baby&&c.t!=null){
-    const th=CH.thresholds,st=c.t>th.baby_red?['bad','Caliente']:c.t>=th.baby_amber?['warn','Tibio']:['good','Fresco'];
-    e.style.borderLeftColor=css('--'+st[0]);e.append(tag(st[0],st[1]));
-  }else e.append(el('div','tag'));
+  else{const st=comfort(c);
+    if(st){e.style.borderLeftColor=css('--'+st[0]);e.append(tag(st[0],st[1]))}else e.append(el('div','tag'))}
   if(KIND[c.id]==='ble'){let m='H '+f(c.h,0,'%');if(c.bat!=null)m+=' · 🔋'+c.bat+'%';e.append(el('div','m',m))}
   let m2=age(c.age_s);if(d!=null)m2+=' · Δext '+(d>0?'+':'')+d.toFixed(1)+'°';
   e.append(el('div','m',m2));

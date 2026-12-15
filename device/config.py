@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.5.2-mpy"
+FW_VERSION = "0.5.3-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -83,6 +83,8 @@ PLAUSIBLE_C = {
 THRESHOLDS = {
     "baby_amber": 24.0,       # °C: tarjeta del canal BABY_ID en ámbar desde aquí
     "baby_red": 26.0,         # °C: en rojo por encima
+    "adult_amber": 26.0,      # °C: demás tarjetas BLE (adultos) en ámbar desde aquí…
+    "adult_red": 28.0,        # …y en rojo desde aquí. Las PT100 no llevan estado.
     "vent_margin": 0.5,       # °C: "¿Ventilar?" = sí si afuera está al menos esto más fresco
     "alert_t_on": 27.0,       # °C: alerta de temperatura (fase 5)…
     "alert_t_off": 26.5,      # …y se libera al bajar de aquí (histéresis)

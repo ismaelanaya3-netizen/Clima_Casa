@@ -57,12 +57,12 @@ cuerpo JSON de hasta 2 KB, cambios parciales:
 {"channels": {"hab_principal": {"name": "Habitación principal (cuna)", "mac": "A4:C1:38:12:34:56",
                            "t_off": -0.3, "h_off": 1.5},
               "rtd_exterior": {"t_off": 0.1, "t_min": 5, "t_max": 45}},
- "thresholds": {"baby_amber": 24, "baby_red": 26}}
+ "thresholds": {"baby_amber": 24, "baby_red": 26, "adult_amber": 26, "adult_red": 28}}
 ```
 
 - Se valida **todo antes de aplicar nada**: un campo malo → 400 con el motivo y no
   cambia nada. Límites: nombre 1–32 caracteres, offset T ±10 °C, offset H ±20 %, MAC
-  única (no puede estar en dos canales), `baby_red > baby_amber`, `alert_t_off <
+  única (no puede estar en dos canales), `baby_red > baby_amber`, `adult_red > adult_amber`, `alert_t_off <
   alert_t_on`. `"mac": ""` desasigna. Rango plausible `t_min`/`t_max` (°C): dentro
   del rango del sensor (BLE 0 a 60, PT100 −40 a 125; `/api/channels` →
   `sensor_range`) y `t_max − t_min ≥ 1`. Por defecto sale de `config.PLAUSIBLE_C`:
@@ -81,8 +81,11 @@ cuerpo JSON de hasta 2 KB, cambios parciales:
   `vent_margin` (0,5 °C) más fresco.
 - Tarjetas, todas de la misma altura, en este orden: el canal `BABY_ID` (hoy
   `hab_principal`, la cuna), los BLE con dato, los BLE asignados sin dato y las
-  PT100. Muestran T, H, batería, antigüedad y Δ con el exterior. La de `BABY_ID`
-  lleva color y texto (Fresco < 24 °C ≤ Tibio ≤ 26 °C < Caliente, editables).
+  PT100. Muestran T, H, batería, antigüedad y Δ con el exterior. Las BLE llevan
+  estado de confort (color y texto, umbrales editables en Configuración):
+  `BABY_ID` con los de bebé (Fresco < 24 °C ≤ Tibio ≤ 26 °C < Caliente) y las demás
+  con los de adulto (Fresco < 26 °C ≤ Tibio < 28 °C ≤ Caliente). Las PT100 no
+  llevan estado.
   Los BLE **sin MAC** no tienen tarjeta ni botón en la gráfica: quedan en la fila
   plegada «Canales sin sensor».
 - Historial 24 h / 7 días, temperatura o humedad, canales a elección (los botones

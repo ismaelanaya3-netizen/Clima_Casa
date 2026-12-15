@@ -14,7 +14,8 @@ DEFS = (
     ("b", "B", "ble", ""),
     ("r0", "R0", "rtd", 0),
 )
-TH = {"baby_amber": 24.0, "baby_red": 26.0, "vent_margin": 0.5, "alert_t_on": 27.0,
+TH = {"baby_amber": 24.0, "baby_red": 26.0, "adult_amber": 26.0, "adult_red": 28.0,
+      "vent_margin": 0.5, "alert_t_on": 27.0,
       "alert_t_off": 26.5, "alert_min_s": 600, "alert_cooldown_s": 1800,
       "stale_alert_s": 900, "bat_low": 15}
 
@@ -75,6 +76,7 @@ class TestSettings(unittest.TestCase):
             {"channels": {"r0": {"mac": "A4:C1:38:00:00:09"}}},
             {"channels": {"a": {"mac": "zz"}}},
             {"thresholds": {"baby_red": 23}},          # menor que ámbar
+            {"thresholds": {"adult_red": 26}},         # igual que ámbar adulto
             {"thresholds": {"alert_t_off": 28}},       # sin histéresis
             {"thresholds": {"nuevo": 1}},
             {"thresholds": {"bat_low": True}},

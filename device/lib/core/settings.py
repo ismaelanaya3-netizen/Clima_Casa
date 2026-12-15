@@ -18,7 +18,8 @@ from core.channels import format_mac, parse_mac
 
 # Límites de cada umbral (mínimo, máximo).
 RANGES = {
-    "baby_amber": (10, 40), "baby_red": (10, 45), "vent_margin": (0, 10),
+    "baby_amber": (10, 40), "baby_red": (10, 45), "adult_amber": (10, 40),
+    "adult_red": (10, 45), "vent_margin": (0, 10),
     "alert_t_on": (10, 50), "alert_t_off": (10, 50), "alert_min_s": (0, 86400),
     "alert_cooldown_s": (0, 86400), "stale_alert_s": (60, 86400), "bat_low": (0, 100),
 }
@@ -66,6 +67,8 @@ class Settings:
             th[k] = _num(v, lo, hi, k)
         if th["baby_red"] <= th["baby_amber"]:
             raise ValueError("baby_red debe ser mayor que baby_amber")
+        if "adult_red" in th and "adult_amber" in th and th["adult_red"] <= th["adult_amber"]:
+            raise ValueError("adult_red debe ser mayor que adult_amber")
         if th["alert_t_off"] >= th["alert_t_on"]:
             raise ValueError("alert_t_off debe ser menor que alert_t_on (histéresis)")
         ops.append(("th", th))
