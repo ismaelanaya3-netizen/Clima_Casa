@@ -15,7 +15,7 @@ necesario para compilar, flashear y mantener el proyecto.
 | Fase | Contenido | Estado |
 |---|---|---|
 | 0 | Estructura, pines, configuración, particiones | ✅ |
-| 1 | Sistema (watchdog, LED, logs, heap, motivo del reset), WiFi, NTP, sonda de tamaño | ⏳ |
+| 1 | Sistema (watchdog, LED, logs, heap, motivo del reset), WiFi, NTP, sonda de tamaño | ✅ compila · ⏳ validar en tarjeta |
 | 1.5 | Corte vertical: escaneo NimBLE + parser BTHome + tabla por MAC + `/api/latest` + página mínima | ⏳ |
 | 2 | RTD (MAX31865) | ⏳ |
 | 3 | Agregador de 5 min y almacenamiento en LittleFS | ⏳ |
@@ -117,16 +117,31 @@ dan ~88 días (plan B: ~78 días). Objetivo: 60–75 días. Se confirma en la fa
 
 ## Presupuesto de recursos
 
-_Pendiente de medir con `esp32_probe` (fase 1)._
+Compilado con Arduino-ESP32 2.0.17 (`espressif32 @ 6.9.0`), NimBLE-Arduino 2.6.0,
+AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1 y ArduinoJson 7.4.3.
 
-| Medida | Valor |
-|---|---|
-| Binario firmware | — |
-| Binario sonda (NimBLE + web + TLS) | — |
-| Heap libre tras WiFi | — |
-| Heap libre tras NimBLE | — |
-| Heap libre tras servidor web | — |
-| Heap mínimo durante TLS | — |
+| Medida | Valor | Fuente |
+|---|---|---|
+| Binario firmware fase 1 (`esp32`) | 753.161 B (52,2 % de 1,375 MiB) | `pio run` |
+| Binario sonda (`esp32_probe`: + NimBLE, web, JSON, TLS) | 1.158.761 B (80,4 %) | `pio run` |
+| RAM estática fase 1 / sonda | 48.524 B / 57.376 B | `pio run` |
+| Heap libre tras WiFi | — | serial, sonda |
+| Heap libre tras NimBLE | — | serial, sonda |
+| Heap libre tras servidor web | — | serial, sonda |
+| Heap mínimo durante TLS | — | serial, sonda |
+
+Margen estimado para las fases 2–5 (MAX31865, LittleFS, sincronización, alertas,
+API): ~280 KB. Se mantiene el plan A de particiones (con OTA).
+
+### Validación de la fase 1 en la tarjeta
+
+1. `pio run -e esp32_probe -t upload && pio device monitor`
+2. Verificar en el serial: motivo del reset, conexión WiFi, `hora sincronizada`,
+   las líneas `heap tras …` y la línea `TLS GET … → 204`.
+3. Copiar los valores de heap a la tabla de arriba.
+4. Con los sensores ya flasheados, la línea `BLE: … BTHome` debe contar anuncios.
+5. `http://<ip>/probe` devuelve el heap y los contadores en JSON.
+6. LED: parpadeo lento sin WiFi → doble destello esperando NTP → latido cada 3 s.
 
 ## Pendientes
 
