@@ -4,7 +4,11 @@
 # - Máximo config.HTTP_MAX_CONN conexiones a la vez; las demás reciben 503.
 # - Lectura de la petición con tiempo límite (config.HTTP_TIMEOUT_S).
 # - Rutas: dict ruta → función(req) que devuelve (status, content_type, body,
-#   headers_extra) o None para seguir a archivos estáticos.
+#   headers_extra). body puede ser str/bytes o un ITERABLE de str: entonces se
+#   envía por partes (lotes de ~256 B) sin Content-Length; el cierre de la
+#   conexión marca el final (HTTP/1.0). Así no se arma un string grande.
+# - gc.collect() antes de cada ruta: la respuesta se construye con el montón
+#   limpio y no obliga a MicroPython a crecer tomando memoria de ESP-IDF.
 # - Estáticos desde /www: si existe <archivo>.gz se envía con
 #   Content-Encoding: gzip, en trozos de 512 B para no cargar todo en RAM.
 import asyncio
@@ -54,8 +58,10 @@ def _exists(path):
 
 
 async def _head(writer, status, ctype, length, extra=None):
-    h = "HTTP/1.0 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n" % (
-        status, _REASONS.get(status, ""), ctype, length)
+    h = "HTTP/1.0 %d %s\r\nContent-Type: %s\r\nConnection: close\r\n" % (
+        status, _REASONS.get(status, ""), ctype)
+    if length is not None:
+        h += "Content-Length: %d\r\n" % length
     if extra:
         for k, v in extra:
             h += "%s: %s\r\n" % (k, v)
@@ -63,7 +69,29 @@ async def _head(writer, status, ctype, length, extra=None):
     await writer.drain()
 
 
+async def _send_stream(writer, status, ctype, parts, extra, head_only):
+    await _head(writer, status, ctype, None, extra)
+    if head_only:
+        return
+    batch = []
+    size = 0
+    for p in parts:
+        batch.append(p)
+        size += len(p)
+        if size >= 256:
+            writer.write("".join(batch).encode())
+            await writer.drain()
+            batch = []
+            size = 0
+    if batch:
+        writer.write("".join(batch).encode())
+        await writer.drain()
+
+
 async def send(writer, status, ctype, body, extra=None, head_only=False):
+    if not isinstance(body, (str, bytes, bytearray)):
+        await _send_stream(writer, status, ctype, body, extra, head_only)
+        return
     if isinstance(body, str):
         body = body.encode()
     await _head(writer, status, ctype, len(body), extra)
@@ -139,6 +167,7 @@ async def _handle(reader, writer):
             return
         handler = routes.get(req.path)
         if handler is not None:
+            gc.collect()
             status, ctype, body, extra = handler(req)
             await send(writer, status, ctype, body, extra, head_only)
         elif not await _static(writer, req.path, head_only):

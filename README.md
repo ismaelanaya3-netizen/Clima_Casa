@@ -80,6 +80,7 @@ Otros comandos:
 | `python tools/deploy.py run` | Sale del modo seguro y arranca la app |
 | `python tools/deploy.py logs` | Monitor serial sin interrumpir (Ctrl-] sale; **no** pulsar Ctrl-C) |
 | `python tools/deploy.py lasterror` | Muestra `/lasterror.txt` (último error de la app) |
+| `python tools/deploy.py memprofile` | RAM viva que agrega cada módulo (en modo seguro; al final arranca la app) |
 | `python tools/deploy.py --no-mpy` | Despliega sin compilar |
 
 `deploy.py` no toca `Clean_Max31865.py` ni `Dirty_Max31865.py` en la tarjeta.
@@ -176,28 +177,73 @@ importa para TLS), `idf_min_free`, y `stages` con la memoria tras cada etapa del
 - **WiFi + BLE:** el ahorro de energía del módem WiFi queda en su valor por defecto
   (encendido); es lo que permite que convivan.
 
-## Memoria (medida en la tarjeta, M2, 2026-12-14)
+## Memoria
 
 Hay dos montones: el de Python (gc) y el de ESP-IDF (idf), de donde reservan
-WiFi, NimBLE, lwIP y TLS. **El límite es el de ESP-IDF**, no el de Python.
+WiFi, NimBLE, lwIP y TLS. **El límite es el de ESP-IDF.**
 
-| Etapa (serial `mem: tras …`) | gc libre | idf libre | idf bloque mayor |
-|---|---|---|---|
-| arranque | 118.960 | 138.988 | 110.592 |
-| rtd | 116.480 | 137.164 | 110.592 |
-| wifi (*) | 116.064 | 137.164 | 110.592 |
-| ble | 107.136 | 108.156 | 102.400 |
-| web (*) | 76.480 | 74.224 | 73.728 |
-| a los 3 min, WiFi conectado | 63.728 | 9.496 | 8.704 |
-| mínimo en 3 min (`/api/status`) | 61.152 | 2.564 (cota inferior) | — |
+**Cómo crece el montón de Python en 1.22 (ESP32 sin PSRAM)**, según `py/gc.c` y
+`ports/esp32/mpconfigport.h` de v1.22.1:
 
-(*) En esa medición la radio WiFi aún no se había encendido en la etapa "wifi"; su
-costo quedó en "web". Corregido después: `wifi.init()` es síncrono antes de medir.
+- Arranca con **56 KB**. Solo crece si una asignación falla **después** de
+  recolectar, y entonces intenta **duplicarse** (+56 KB) tomando memoria de
+  ESP-IDF, o se lleva el bloque libre mayor entero si no hay 56 KB.
+- Una zona agregada solo se devuelve si queda completamente vacía.
+- `gc.mem_free()` **suma lo que podría crecer** (el bloque mayor de ESP-IDF). Por
+  eso `/api/status` estima el montón real: `gc_heap_est = mem_alloc + (mem_free − idf_largest)`.
 
-**Consecuencia para la fase 5:** con WiFi + BLE + web activos quedan ~9 KB libres
-en ESP-IDF y un bloque contiguo de ~8,7 KB; TLS necesita bastante más. Antes de
-escribir la sincronización hay que medir con una sonda TLS (BLE pausado vs. BLE
-apagado con `ble.active(False)`).
+Medición del 2026-12-14 (firmware M2):
+
+| Momento | gc libre (informado) | libre real ~ | idf libre | idf bloque |
+|---|---|---|---|---|
+| arranque | 118.960 | 8.368 | 138.988 | 110.592 |
+| tras BLE | 107.136 | — | 108.156 | 102.400 |
+| tras web + radio WiFi | 76.480 | 2.752 | 74.224 | 73.728 |
+| 3 min, WiFi conectado | 63.728 | 55.024 | 9.496 | 8.704 |
+
+A los 3 min el montón real medía ~112 KB = 2 × 56 KB: **creció una vez** y se
+llevó ~56 KB de ESP-IDF. Los datos vivos eran ~57 KB, más que los 56 KB iniciales.
+Un **segundo** crecimiento querría +112 KB y se llevaría todo lo que queda.
+
+**Mitigaciones** (commit siguiente a M2):
+
+- `gc.threshold(8192)` desde `boot.py`: recolecta cada 8 KB asignados (menos
+  basura y fragmentación). El crecimiento solo ocurre si falla tras recolectar,
+  así que esto ayuda poco por sí solo.
+- `gc.collect()` antes de cada respuesta HTTP.
+- `/api/latest` y `/api/status` se envían por partes (lotes de ~256 B, sin
+  `Content-Length`; el cierre de la conexión marca el final, HTTP/1.0). `/api/status`
+  calcula cada sección justo antes de enviarla.
+- Menos memoria fija: `LOG_RING` 24, `BLE_MAX_SENSORS` 16; la sonda TLS solo se
+  carga si está activada.
+- Diagnóstico:
+  - `mem.marks`: memoria a los 3, 10, 30, 60 min, 6 h y 24 h, también por serial
+    (`mem: a los N min …`).
+  - `mem.growths`, más el aviso `el montón de Python creció X → Y KB`.
+  - Aviso `ESP-IDF bajo` cuando el libre baja de 8 KB.
+  - `python tools/deploy.py memprofile`: RAM viva que agrega cada módulo al
+    importarse. Dice dónde recortar para quedar por debajo de 56 KB.
+
+## Sonda TLS (diagnóstico para la fase 5)
+
+En `device/config.py`, `TLS_PROBE_ENABLED = True` y desplegar. Cada 10 min hace un
+handshake HTTPS (`HEAD /` a `script.google.com`) en tres casos: BLE activo, BLE en
+pausa (`gap_scan(None)`) y BLE apagado (`active(False)`). Por cada caso registra:
+
+- si conectó, y la línea de estado o el error (p. ej. `OSError(-17040)` = mbedTLS
+  sin memoria);
+- ESP-IDF libre y bloque mayor antes del handshake;
+- el mínimo de ESP-IDF antes y después (si bajó, se alcanzó durante el handshake);
+- el montón de Python antes y después (detecta si TLS lo hizo crecer).
+
+Se ve por serial (`[tls] active OK en 2345 ms | …`) y en `/api/status` →
+`tls_probe.results`. ⚠ Cada handshake congela el lazo varios segundos. Al terminar
+la medición, volver a `TLS_PROBE_ENABLED = False`.
+
+**Diseño tentativo de la fase 5** (se confirma o descarta con la sonda): una vez por
+hora, apagar BLE → `gc.collect()` → envíos (Apps Script y Telegram, uno a la vez) →
+encender BLE. Los anuncios perdidos durante el envío no generan huecos (pvvx repite
+cada medición varias veces y el agregado es de 5 min).
 
 ## Validación en la tarjeta (M0 + M1)
 

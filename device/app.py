@@ -43,8 +43,8 @@ def _led_pattern():
 def _status_line(channels, table):
     m = mem.snapshot()
     ts = timeutil.now_unix()
-    log.info("estado", "up %ds | gc %d (mín %d) | idf %d, bloque %d (mín %d) | wifi %s | %s",
-             clock.uptime_s(), m["gc_free"], m["gc_min_free"], m["idf_free"],
+    log.info("estado", "up %ds | gc vivo %d, montón ~%d | idf %d, bloque %d (mín %d) | wifi %s | %s",
+             clock.uptime_s(), m["gc_alloc"], m["gc_heap_est"], m["idf_free"],
              m["idf_largest"], m["idf_min_free"], wifi.state,
              timeutil.format_iso(ts, config.TZ_OFFSET_S) if ts else "sin hora")
     log.info("estado", scanner.summary())
@@ -61,6 +61,10 @@ def _status_line(channels, table):
 
 async def main():
     clock.update()
+    try:
+        gc.threshold(config.GC_THRESHOLD_BYTES)
+    except Exception:  # noqa: BLE001
+        pass
     reset.begin()
     log.info("sys", "%s %s | reinicio: hw=%s app=%s", config.FW_NAME, config.FW_VERSION,
              reset.hw, reset.app)
@@ -100,6 +104,12 @@ async def main():
     await server.start()
     mem.stage("web")
 
+    if config.TLS_PROBE_ENABLED:
+        from system import tlsprobe  # solo se carga (y ocupa RAM) si está activada
+
+        asyncio.create_task(tlsprobe.task())
+        log.warn("tls", "sonda TLS ACTIVADA: bloquea el lazo varios segundos cada %d s",
+                 config.TLS_PROBE_EVERY_S)
     asyncio.create_task(_mem_task())
     asyncio.create_task(led.task())
 

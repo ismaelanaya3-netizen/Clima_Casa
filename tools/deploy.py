@@ -19,6 +19,8 @@ Uso (desde la raíz del repo):
   python tools/deploy.py run          sale del modo seguro y arranca la app
   python tools/deploy.py logs         monitor serial sin interrumpir (Ctrl-] sale)
   python tools/deploy.py lasterror    muestra /lasterror.txt
+  python tools/deploy.py memprofile   RAM que ocupa cada módulo al importarse
+                                      (en modo seguro; al final arranca la app)
 
 Puerto: --port COM7 (por defecto), o variable de entorno CLIMA_PORT
 (p. ej. /dev/ttyUSB0 en Linux).
@@ -103,6 +105,48 @@ def leave_safe(port):
     mpremote(port, "exec", SAFE_OFF, quiet=True)
     hard_reset(port)
     print("✓ la app arranca en ~3 s (ver: python tools/deploy.py logs)")
+
+
+# Se ejecuta EN la tarjeta (modo seguro, sin WDT ni radios): importa los
+# módulos de la app uno a uno y mide la memoria viva del montón de Python.
+MEMPROFILE = r"""
+import gc
+try:
+    import esp32
+except ImportError:
+    esp32 = None
+def big():
+    if esp32 is None:
+        return 0
+    return max(b for _t, _f, b, _m in esp32.idf_heap_info(esp32.HEAP_DATA))
+MODS = ("config", "core.clock", "core.timeutil", "system.log", "core.channels",
+        "core.latest", "ble.bthome", "ble.sensors", "system.reset", "system.wdt",
+        "system.mem", "system.led", "system.wifi", "system.ntp", "rtd.pt100",
+        "rtd.max31865", "rtd.manager", "web.jsonstream", "ble.scanner",
+        "web.server", "web.api", "app", "system.tlsprobe")
+gc.collect()
+base = gc.mem_alloc()
+print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))
+for m in MODS:
+    gc.collect()
+    a = gc.mem_alloc()
+    try:
+        __import__(m)
+        err = ""
+    except Exception as e:
+        err = " ERROR %r" % e
+    gc.collect()
+    b = gc.mem_alloc()
+    print("  %-16s +%6d B   vivo %6d B   bloque idf %6d%s" % (m, b - a, b, big(), err))
+print("MEMPROFILE total módulos: %d B (montón inicial de Python: 57344 B)" % (b - base))
+"""
+
+
+def memprofile(port):
+    enter_safe(port)
+    print("→ midiendo importaciones en la tarjeta…")
+    mpremote(port, "exec", MEMPROFILE, check=False)
+    leave_safe(port)
 
 
 # ---------------------------------------------------------------- compilación
@@ -210,7 +254,7 @@ def deploy(port, use_mpy):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("action", nargs="?", default="deploy",
-                    choices=("deploy", "safe", "run", "logs", "lasterror"))
+                    choices=("deploy", "safe", "run", "logs", "lasterror", "memprofile"))
     ap.add_argument("--port", default=os.environ.get("CLIMA_PORT", "COM7"),
                     help="puerto serial (por defecto COM7 o $CLIMA_PORT)")
     ap.add_argument("--no-mpy", action="store_true", help="subir .py sin compilar")
@@ -227,6 +271,8 @@ def main():
         print("Monitor serial; Ctrl-] para salir. NO pulses Ctrl-C (detiene la app y el"
               " WDT la reiniciará en 90 s).")
         subprocess.run([sys.executable, "-m", "mpremote", "connect", a.port, "resume", "repl"])
+    elif a.action == "memprofile":
+        memprofile(a.port)
     elif a.action == "lasterror":
         mpremote(a.port, "resume", "fs", "cat", ":lasterror.txt", check=False)
 

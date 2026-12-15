@@ -67,7 +67,7 @@ SENSOR_STALE_S = 15 * 60       # sin datos más tiempo → "ok": false
 BLE_SCAN_INTERVAL_US = 100000
 BLE_SCAN_WINDOW_US = 30000
 BLE_RING_SLOTS = 16       # anuncios BTHome en cola entre la IRQ y la tarea
-BLE_MAX_SENSORS = 24      # asignados + vecinos BTHome
+BLE_MAX_SENSORS = 16      # asignados + vecinos BTHome (~300 B de RAM c/u)
 
 # ---------------------------------------------------------------------------
 # Red y hora
@@ -101,5 +101,20 @@ MEM_CHECK_S = 10
 MEM_WARN_BYTES = 20000      # gc.mem_free() por debajo → aviso
 MEM_CRITICAL_BYTES = 8000   # por debajo durante MEM_CRITICAL_CHECKS → reinicio
 MEM_CRITICAL_CHECKS = 3
-LOG_RING = 32               # últimos eventos visibles en /api/status
+LOG_RING = 24               # últimos eventos visibles en /api/status
 STATUS_LOG_S = 60           # línea de estado por serial
+GC_THRESHOLD_BYTES = 8192   # gc.threshold(): recolecta cada N bytes asignados
+MEM_MARKS_S = (180, 600, 1800, 3600, 6 * 3600, 24 * 3600)  # fotos de memoria
+IDF_WARN_BYTES = 8000       # ESP-IDF libre por debajo → aviso (WiFi/BLE/TLS reservan ahí)
+
+# --- Sonda TLS (diagnóstico de memoria para la fase 5) -----------------------
+# Cada TLS_PROBE_EVERY_S hace un handshake HTTPS (HEAD /) en tres casos: BLE
+# activo, BLE en pausa (gap_scan(None)) y BLE apagado (active(False)), y
+# registra memoria de ESP-IDF y resultado. BLOQUEA el lazo durante cada
+# handshake (varios segundos). Desactivada por defecto.
+TLS_PROBE_ENABLED = False
+TLS_PROBE_HOST = "script.google.com"
+TLS_PROBE_EVERY_S = 600
+TLS_PROBE_FIRST_S = 120     # primera sonda tras conectar el WiFi
+TLS_PROBE_TIMEOUT_S = 15
+TLS_PROBE_MODES = ("active", "paused", "off")
