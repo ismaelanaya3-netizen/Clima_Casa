@@ -1,21 +1,15 @@
 # Secretos: nunca al repositorio
-firmware/include/secrets.h
+device/secrets.py
 
-# PlatformIO
-firmware/.pio/
-.pio/
-.pioenvs/
-.piolibdeps/
+# Artefactos de tools/deploy.py (.mpy y .gz generados)
+build/
 
-# Pruebas nativas con g++ (Unity descargado y binarios)
-firmware/test/.build/
-firmware/test/.unity/
-
-# Archivos web comprimidos (se generan desde data/)
-firmware/data/**/*.gz
+# Python
+__pycache__/
+*.pyc
+.venv/
 
 # Editor / SO
 .vscode/
-!.vscode/extensions.json
 .DS_Store
 *.swp

@@ -1,0 +1,102 @@
+# config.py — Configuración del gateway Clima Casa (MicroPython v1.22.1).
+#
+# ÚNICO lugar con números de GPIO. Lo que se edite en caliente (nombres,
+# offsets, umbrales, MACs) pasará a /config.json en la fase 4; aquí quedan los
+# valores por defecto.
+#
+# Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
+
+FW_NAME = "clima-casa"
+FW_VERSION = "0.3.0-mpy"
+
+# ---------------------------------------------------------------------------
+# Pines
+# ---------------------------------------------------------------------------
+PIN_BOOT = 0            # botón BOOT: presionado al arrancar = modo seguro
+PIN_LED = 15            # activo en alto (1 kΩ)
+LED_ACTIVE_HIGH = True
+
+# MAX31865 (fase M2). Cada uno en su bus; los pines coinciden con los buses
+# por hardware: SPI(1)=HSPI 14/13/12 y SPI(2)=VSPI 18/23/19.
+# MAX31865: modo 1 (polarity=0, phase=1), reloj ≤ 500 kHz (flancos lentos por
+# los diodos de adaptación de nivel).
+#   spi: "hw" = machine.SPI(id) · "soft" = machine.SoftSPI (lo que hoy funciona)
+RTD_SPI_MODE = "soft"
+RTD_SPI_BAUD = 400000
+RTD = (
+    # canal,          spi_id, sck, mosi, miso, cs
+    ("rtd_culata",   1,      14,  13,   12,   2),   # TEMP CLEAN  (borneras X7)
+    ("rtd_exterior", 2,      18,  23,   19,   5),   # TEMP DIRTY  (borneras X6)
+)
+RTD_REF_OHMS = 430.0      # Rref 430 Ω 0,1 %
+RTD_R0_OHMS = 100.0       # PT100
+RTD_WIRES = 3             # jumpers en "3" y "2/3 wire" cerrado
+RTD_FILTER_50HZ = False   # red de Colombia: 60 Hz
+RTD_READ_EVERY_S = 30
+RTD_MIN_VALID_C = -40.0
+RTD_MAX_VALID_C = 125.0
+
+# Libres (E/S): 25, 26, 27, 32, 33 · solo entrada: 34 (¿selector?), 35, 36, 39.
+# Prohibidos: 6–11 (flash interna; 9/10 van al MAX3232) y 1/3 (USB-serial).
+
+# ---------------------------------------------------------------------------
+# Canales: (id, nombre, tipo, MAC o índice RTD)
+# MAC "" = sin asignar: el sensor aparece en /api/latest → "unassigned".
+# Ver docs/FLASHEO_PVVX.md para obtener cada MAC.
+# ---------------------------------------------------------------------------
+CHANNELS = (
+    ("hab_bebe",        "Habitación bebé",             "ble", ""),
+    ("hab_culata_aire", "Habitación (junto a culata)", "ble", ""),
+    ("sala",            "Sala",                        "ble", ""),
+    ("hab_2",           "Habitación 2",                "ble", ""),
+    ("fachada",         "Junto a fachada frente",      "ble", ""),
+    ("cielo_falso",     "Sobre cielo falso",           "ble", ""),
+    ("cocina",          "Cocina / pasillo",            "ble", ""),
+    ("rtd_culata",      "Superficie culata",           "rtd", 0),
+    ("rtd_exterior",    "Exterior sombra",             "rtd", 1),
+)
+EXTERIOR_ID = "rtd_exterior"   # referencia para delta_ext y "¿Ventilar ahora?"
+BABY_ID = "hab_bebe"
+SENSOR_STALE_S = 15 * 60       # sin datos más tiempo → "ok": false
+
+# ---------------------------------------------------------------------------
+# BLE (escaneo pasivo continuo: 30 ms de cada 100 ms, convive con WiFi)
+# ---------------------------------------------------------------------------
+BLE_SCAN_INTERVAL_US = 100000
+BLE_SCAN_WINDOW_US = 30000
+BLE_RING_SLOTS = 16       # anuncios BTHome en cola entre la IRQ y la tarea
+BLE_MAX_SENSORS = 24      # asignados + vecinos BTHome
+
+# ---------------------------------------------------------------------------
+# Red y hora
+# ---------------------------------------------------------------------------
+HOSTNAME = "clima-casa"
+WIFI_CONNECT_TIMEOUT_S = 20
+WIFI_BACKOFF_MIN_S = 5
+WIFI_BACKOFF_MAX_S = 300
+NTP_HOST = "pool.ntp.org"
+NTP_RESYNC_S = 6 * 3600
+NTP_RETRY_S = 60
+TZ_OFFSET_S = -5 * 3600   # Colombia, sin horario de verano (solo para mostrar)
+
+# ---------------------------------------------------------------------------
+# Web
+# ---------------------------------------------------------------------------
+HTTP_PORT = 80
+HTTP_MAX_CONN = 2         # conexiones simultáneas; el resto recibe 503
+HTTP_TIMEOUT_S = 5
+
+# ---------------------------------------------------------------------------
+# Robustez
+# ---------------------------------------------------------------------------
+# WDT ≥ 60 s: requests es bloqueante (DNS + TLS + 302 pueden tardar varios
+# segundos y congelan el loop); además se alimenta antes y después de cada
+# llamada bloqueante. ⚠ En ESP32 el WDT no se puede detener y sobrevive al
+# soft reboot (Ctrl-D): para trabajar en el REPL usar el modo seguro.
+WDT_TIMEOUT_MS = 90000
+MEM_CHECK_S = 10
+MEM_WARN_BYTES = 20000      # gc.mem_free() por debajo → aviso
+MEM_CRITICAL_BYTES = 8000   # por debajo durante MEM_CRITICAL_CHECKS → reinicio
+MEM_CRITICAL_CHECKS = 3
+LOG_RING = 32               # últimos eventos visibles en /api/status
+STATUS_LOG_S = 60           # línea de estado por serial

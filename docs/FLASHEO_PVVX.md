@@ -62,10 +62,11 @@ un minuto y ver cuál sube.
 ## 4. Asignar las MAC en el firmware
 
 Mientras no exista la configuración editable por la API (fase 4), las MAC se
-escriben en `firmware/src/core/channels.cpp`, en la tabla `kDefaults`:
+escriben en `device/config.py`, en la tupla `CHANNELS` (tercer campo):
 
-```cpp
-{"hab_bebe", "Habitación bebé", ChannelKind::Ble, "A4:C1:38:F0:2A:ED", 0},
+```python
+("hab_bebe", "Habitación bebé", "ble", "A4:C1:38:F0:2A:ED"),
 ```
 
-Compilar y flashear el gateway. El sensor pasa de "sin asignar" a su tarjeta.
+Desplegar con `python tools/deploy.py` (cerrar Thonny antes). El sensor pasa de
+"sin asignar" a su tarjeta.

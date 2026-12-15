@@ -1,0 +1,76 @@
+# Pruebas de la tabla de sensores y de las MAC.
+import unittest
+
+import _path  # noqa: F401
+from ble.bthome import Reading
+from ble.sensors import SensorTable
+from core.channels import format_mac, parse_mac
+
+
+def mac(last):
+    return bytes([0xA4, 0xC1, 0x38, 0, 0, last])
+
+
+def reading(pid, t, h):
+    r = Reading()
+    r.packet_id, r.temp_c100, r.hum_p100 = pid, t, h
+    return r
+
+
+class TestMac(unittest.TestCase):
+    def test_parse_format(self):
+        m = parse_mac("a4:c1:38:12:34:5f")
+        self.assertEqual(format_mac(m), "A4:C1:38:12:34:5F")
+        self.assertEqual(parse_mac("A4-C1-38-12-34-5F"), m)
+        for bad in ("A4:C1:38:12:34", "A4:C1:38:12:34:5F:00", "G4:C1:38:12:34:5F", "", None,
+                    "A4:C1:38:12:34:5"):
+            self.assertIsNone(parse_mac(bad), bad)
+
+
+class TestTable(unittest.TestCase):
+    def setUp(self):
+        self.t = SensorTable(24)
+
+    def test_new_sensor(self):
+        self.assertTrue(self.t.update(mac(1), -70, reading(1, 2500, 6000), 1000))
+        s = self.t.get(mac(1))
+        self.assertEqual((s.temp_c100, s.rssi, s.packets, s.last_value_ms), (2500, -70, 1, 1000))
+
+    def test_duplicate(self):
+        self.t.update(mac(1), -70, reading(7, 2500, 6000), 1000)
+        self.assertFalse(self.t.update(mac(1), -65, reading(7, 2600, 6100), 2000))
+        s = self.t.get(mac(1))
+        self.assertEqual(s.temp_c100, 2500)
+        self.assertEqual(s.rssi, -65)
+        self.assertEqual(s.last_rx_ms, 2000)
+        self.assertEqual(s.last_value_ms, 1000)
+        self.assertEqual((s.packets, s.adverts), (1, 2))
+        self.assertTrue(self.t.update(mac(1), -65, reading(8, 2600, 6100), 3000))
+        self.assertEqual(self.t.get(mac(1)).temp_c100, 2600)
+
+    def test_partial_merge(self):
+        self.t.update(mac(1), -70, reading(1, 2500, 6000), 1000)
+        v = Reading()
+        v.packet_id, v.voltage_mv = 2, 2950
+        self.t.update(mac(1), -70, v, 2000)
+        s = self.t.get(mac(1))
+        self.assertEqual((s.temp_c100, s.voltage_mv), (2500, 2950))
+
+    def test_without_packet_id(self):
+        r = reading(None, 2500, 6000)
+        self.assertTrue(self.t.update(mac(1), -70, r, 1000))
+        self.assertTrue(self.t.update(mac(1), -70, r, 2000))
+        self.assertEqual(self.t.get(mac(1)).packets, 2)
+
+    def test_eviction(self):
+        for i in range(24):
+            self.t.update(mac(i), -70, reading(1, 2500, 6000), 1000 + i)
+        self.t.update(mac(200), -70, reading(1, 2500, 6000), 99999)
+        self.assertEqual(len(self.t), 24)
+        self.assertIsNone(self.t.get(mac(0)))
+        self.assertIsNotNone(self.t.get(mac(1)))
+        self.assertIsNotNone(self.t.get(mac(200)))
+
+
+if __name__ == "__main__":
+    unittest.main()

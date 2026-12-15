@@ -1,27 +1,26 @@
 # Clima Casa — monitoreo térmico del apartamento
 
-> ⚠ **Migración en curso a MicroPython v1.22.1** (la tarjeta no admite flasheo por
-> USB). El código C++/Arduino de las fases 0–2 está en la rama `arduino-legacy`.
-
 > Nombre provisional (`XX_Clima_Casa`): reemplazar según la nomenclatura del portafolio.
 
 Gateway ESP32 que recibe sensores BLE LYWSD03MMC (firmware pvvx, BTHome v2) y
-dos PT100 (MAX31865). Agrega cada 5 minutos, guarda en LittleFS, sincroniza a
+dos PT100 (MAX31865). Agrega cada 5 minutos, guarda localmente, sincroniza a
 Google Sheets y avisa por Telegram. Dashboard web local y API JSON (también para
 el canal Roku "Clima TV").
 
-La especificación completa está en la conversación de diseño. Esta guía recoge lo
-necesario para compilar, flashear y mantener el proyecto.
+**Plataforma: MicroPython v1.22.1** (Generic ESP32). La tarjeta no se puede
+flashear por USB (ver [TROUBLESHOOTING](docs/TROUBLESHOOTING.md#flasheo-por-usb-no-es-posible-en-esta-tarjeta)),
+así que el código se sube por el REPL y **todo debe ser compatible con 1.22.1**.
+El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
+(tag `arduino-v0.2.0`).
 
-## Estado por fases
+## Estado
 
 | Fase | Contenido | Estado |
 |---|---|---|
-| 0 | Estructura, pines, configuración, particiones | ✅ |
-| 1 | Sistema (watchdog, LED, logs, heap, motivo del reset), WiFi, NTP, sonda TLS | ✅ compila · ⏳ validar en tarjeta |
-| 1.5 | Corte vertical: escaneo NimBLE + parser BTHome + tabla por MAC + `/api/latest` + página mínima | ✅ compila · ⏳ validar con sensores |
-| 2 | RTD (MAX31865): driver propio, one-shot, fallas, serial T/R; `/api/status` | ✅ compila · ⏳ validar en tarjeta |
-| 3 | Agregador de 5 min y almacenamiento en LittleFS | ⏳ |
+| M0 | Estructura MicroPython, `config.py`, modo seguro, `tools/deploy.py` | ✅ · ⏳ validar en tarjeta |
+| M1 | Sistema (WDT, LED, logs, memoria, motivo del reset), WiFi, NTP, escaneo BLE pasivo + parser BTHome + tabla por MAC, servidor asyncio, `/api/latest` v1, `/api/status`, página mínima | ✅ 32 pruebas en CPython · ⏳ validar con sensores |
+| M2 | PT100 / MAX31865 (SPI hw modo 1 o SoftSPI), IEC 60751, fallas, T y R por serial | ⏳ |
+| 3 | Agregador de 5 min y almacenamiento (registro de 29 B, ≥ 90 días) | ⏳ |
 | 4 | API completa y dashboard | ⏳ |
 | 5 | Sincronización a Apps Script y alertas Telegram | ⏳ |
 | 6 | Documentación y robustez | ⏳ |
@@ -29,56 +28,101 @@ necesario para compilar, flashear y mantener el proyecto.
 ## Estructura
 
 ```
-firmware/
-  platformio.ini, partitions.csv
-  include/  board_pins.h (único lugar con GPIOs), app_config.h, secrets*.h
-  src/      main.cpp + módulos: ble rtd core storage net web sync alerts system
-  data/     dashboard (se sube a LittleFS)
-  test/     pruebas nativas (Unity)
-apps_script/Code.gs   receptor en Google Sheets
-docs/                 calibración, flasheo pvvx, troubleshooting
+device/                 lo que se copia a la tarjeta (raíz del sistema de archivos)
+  boot.py, main.py      main.py = ventana de 2 s + MODO SEGURO + arranque de app
+  app.py                tareas asyncio y lazo principal
+  config.py             pines, canales, tiempos (único lugar con GPIOs)
+  secrets_example.py    plantilla → secrets.py (NO versionado)
+  lib/
+    system/  log, wdt, mem, reset, led, wifi, ntp
+    core/    clock (monotónico), timeutil, channels, latest (/api/latest v1)
+    ble/     bthome (parser), sensors (tabla por MAC), scanner (gap_scan pasivo)
+    web/     server (HTTP asyncio), api (rutas JSON)
+    rtd/ storage/ sync/ alerts/   (fases M2–5)
+  www/index.html        página mínima (se sube comprimida en gzip)
+tests/                  pruebas unittest en CPython (lógica pura)
+tools/deploy.py         despliegue por mpremote
+docs/                   flasheo pvvx, troubleshooting
 ```
 
-Regla: ningún archivo de más de ~400 líneas; ningún GPIO fuera de `board_pins.h`.
+Regla: ningún archivo de más de ~400 líneas; ningún GPIO fuera de `config.py`.
 
-## Compilar y flashear
+## Desplegar
 
-Requisitos: [PlatformIO Core](https://platformio.org/install/cli) o la extensión de VS Code.
+Requisitos en el PC: Python 3.9+ y
 
 ```bash
-cd firmware
-cp include/secrets.example.h include/secrets.h   # y completar
-pio run -e esp32                                  # compilar
-pio run -e esp32 -t upload                        # flashear
-pio device monitor                                # consola serial (115200)
+pip install -r tools/requirements.txt
 ```
 
-Sin `secrets.h` el proyecto compila igual (con aviso) usando los valores de ejemplo.
+`mpy-cross` **debe** ser 1.22.x (emite mpy v6.2, el formato que carga 1.22.1). Si
+no está, `deploy.py` sube los `.py` sin compilar (funciona, pero importar gasta más RAM).
 
-### Pruebas nativas
+Primera vez: copiar `device/secrets_example.py` a `device/secrets.py` y completar
+(el SSID va exacto, con el espacio final: `"IA-KJ "`).
+
+**⚠ Cerrar Thonny** (o cualquier monitor serial) antes: el puerto solo admite un
+programa a la vez.
 
 ```bash
-cd firmware
-pio test -e native
+python tools/deploy.py
 ```
 
-Alternativa sin PlatformIO (g++ + Unity, descarga Unity desde GitHub la primera vez):
+El puerto por defecto es `COM7`. Para otro: `--port COM5`, o la variable de
+entorno `CLIMA_PORT` (en Linux, p. ej. `/dev/ttyUSB0`).
+
+Otros comandos:
+
+| Comando | Qué hace |
+|---|---|
+| `python tools/deploy.py safe` | Entra a modo seguro: app y WDT apagados, REPL libre |
+| `python tools/deploy.py run` | Sale del modo seguro y arranca la app |
+| `python tools/deploy.py logs` | Monitor serial sin interrumpir (Ctrl-] sale; **no** pulsar Ctrl-C) |
+| `python tools/deploy.py lasterror` | Muestra `/lasterror.txt` (último error de la app) |
+| `python tools/deploy.py --no-mpy` | Despliega sin compilar |
+
+`deploy.py` no toca `Clean_Max31865.py` ni `Dirty_Max31865.py` en la tarjeta.
+
+### Modo seguro y watchdog
+
+En ESP32 el watchdog de hardware **no se puede detener** y **sobrevive al soft
+reboot (Ctrl-D)**: solo un reset de hardware (`machine.reset()`, botón EN o corte
+de energía) lo apaga. Y sin download mode, el REPL es la única vía de acceso. Por eso:
+
+- `main.py` espera 2 s y **no arranca la app** (ni el WDT) si existe `/safemode`
+  o si el botón **BOOT** está presionado.
+- `deploy.py` crea `/safemode` → `machine.reset()` → copia → borra `/safemode` →
+  `machine.reset()`. Nunca usa soft reset para entrar o salir del modo seguro.
+- Si la app termina con un error, se guarda en `/lasterror.txt` y la tarjeta se
+  reinicia a los 10 s (`/api/status` → `reset.app = "crash"`).
+- Recuperación manual: mantener **BOOT** presionado, pulsar **EN**, soltar BOOT
+  después de ~3 s. La consola dice `MODO SEGURO (botón BOOT presionado)`.
+
+### El lazo se congela durante llamadas bloqueantes
+
+`ntptime.settime()` (1–2 s) y, desde la fase 5, `requests` (DNS + TLS + redirección
+302 de Apps Script: varios segundos) son **bloqueantes**: mientras duran no se
+atiende la web, no se vacía la cola BLE y no corre ninguna otra tarea. Por eso:
+
+- el WDT es de **90 s** (`config.WDT_TIMEOUT_MS`, ≥ 60 s);
+- se llama `wdt.feed()` antes y después de cada llamada bloqueante;
+- durante cada envío HTTPS se pausa el escaneo BLE (libera RAM y radio para TLS)
+  y solo hay una conexión HTTPS a la vez.
+
+Los anuncios BLE que lleguen durante la pausa se pierden; pvvx repite cada
+medición varias veces, así que no hay huecos en los datos de 5 min.
+
+## Pruebas
+
+La lógica pura (parser BTHome, tabla de sensores, `/api/latest`, tiempo) se prueba
+en CPython con los mismos vectores que tenía el firmware C++:
 
 ```bash
-cd firmware
-./test/run_native_gpp.sh
+python3 -m unittest discover -s tests
 ```
 
-### Sonda TLS (`esp32_probe`)
-
-El entorno `esp32_probe` agrega al firmware una conexión TLS de prueba
-(`https://www.google.com/generate_204`) cada 10 minutos, con el escaneo BLE en
-pausa, y registra el heap mínimo durante la conexión. Sirve para medir el peor
-caso de RAM antes de escribir la sincronización y las alertas (fase 5).
-
-```bash
-pio run -e esp32_probe -t upload && pio device monitor
-```
+`deploy.py` también sirve de revisión de sintaxis: `mpy-cross` 1.22 rechaza lo que
+MicroPython 1.22 no entiende.
 
 ## API
 
@@ -86,7 +130,7 @@ pio run -e esp32_probe -t upload && pio device monitor
 |---|---|---|
 | GET | `/` | Página mínima: tarjetas por canal, refresco cada 10 s, sensores sin asignar |
 | GET | `/api/latest` | Último valor por canal. Formato v1 estable (lo usa el Roku) |
-| GET | `/api/status` | Diagnóstico: heap libre y mínimo, WiFi, hora, BLE, sensores, RTD (T, R, raw, fallas), últimos eventos |
+| GET | `/api/status` | Diagnóstico: memoria (gc y ESP-IDF, actual y mínimo), WiFi, hora, BLE, sensores, RTD, HTTP, últimos eventos |
 
 Ejemplo de `/api/latest`:
 
@@ -105,7 +149,8 @@ Ejemplo de `/api/latest`:
 }
 ```
 
-- `ts`: epoch UTC, o `null` mientras no haya hora por NTP.
+- `ts`: epoch Unix UTC (MicroPython cuenta desde 2000; se convierte), o `null`
+  mientras no haya hora por NTP.
 - Cada canal trae siempre las 8 claves; un dato que falta va como `null`, nunca como 0.
 - `ok`: hay temperatura y tiene menos de 15 min.
 - `delta_ext`: canal menos exterior, solo para canales `ok` y si el exterior está `ok`.
@@ -113,87 +158,60 @@ Ejemplo de `/api/latest`:
   [docs/FLASHEO_PVVX.md](docs/FLASHEO_PVVX.md)).
 - Compatibilidad: se pueden **agregar** campos. Quitar o renombrar un campo obliga a subir `v`.
 
-## Particiones (4 MB, con OTA)
-
-| Partición | Offset | Tamaño |
-|---|---|---|
-| nvs | 0x9000 | 20 KiB |
-| otadata | 0xE000 | 8 KiB |
-| app0 | 0x10000 | 1,375 MiB |
-| app1 | 0x170000 | 1,375 MiB |
-| LittleFS (`spiffs`) | 0x2D0000 | 1,125 MiB (288 bloques) |
-| coredump | 0x3F0000 | 64 KiB |
-
-**Plan B** si el binario supera 1,375 MiB: app0/app1 de `0x170000` (1,4375 MiB) y
-LittleFS de `0x100000` (1 MiB, 256 bloques).
-
-Retención estimada con el registro de 29 B (4 B de hora + 7 × 3 B BLE + 2 × 2 B RTD):
-288 registros/día = 8.352 B → 3 bloques de 4 KiB por día. Con ~265 bloques útiles
-dan ~88 días (plan B: ~78 días). Objetivo: 60–75 días. Se confirma en la fase 3.
+`/api/status` → `mem`: `gc_free` / `gc_min_free` (montón de Python, actual y
+mínimo desde el arranque), `idf_free`, `idf_largest` (bloque contiguo mayor: el que
+importa para TLS), `idf_min_free`, y `stages` con la memoria tras cada etapa del arranque.
 
 ## Precauciones de hardware
 
-- **SPI lento (≤ 500 kHz–1 MHz):** SDI, SCLK y CS llegan al MAX31865 por diodos
-  con pull-ups; los flancos de subida son lentos.
-- **No se puede flashear por USB** (en download mode la flash no responde). El
-  eFuse `set_flash_voltage 3.3V` ya está quemado y no lo resolvió. MicroPython
-  v1.22.1 está instalado y el código se sube por el REPL. Detalle en
-  [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#flasheo-por-usb-no-es-posible-en-esta-tarjeta).
-- **GPIO2 (CS de RTD #1)** debe estar en bajo o flotante para el modo descarga.
-  Si el flasheo por USB falla, mantener presionado BOOT durante la carga.
+- **SPI lento (≤ 500 kHz):** SDI, SCLK y CS llegan al MAX31865 por diodos con
+  pull-ups; los flancos de subida son lentos. SPI por hardware: `SPI(1)` = HSPI
+  14/13/12, `SPI(2)` = VSPI 18/23/19, modo 1 (polarity=0, phase=1). SoftSPI queda
+  como alternativa en `config.RTD_SPI_MODE` (es lo que hoy funciona).
+- **No se puede flashear por USB.** Detalle en [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 - **GPIO9/GPIO10 (RS232)** son de la flash interna: el RS232 queda fuera de servicio.
-- Diagnóstico detallado (GPIO12 y eFuse, SSID con espacio, alimentación por USB,
-  PT100): [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
-- **WiFi + BLE:** con ambos activos, el modo de ahorro del módem WiFi debe quedar
-  encendido (`WiFi.setSleep(true)`, el valor por defecto); desactivarlo provoca
-  un abort en el coexistidor.
+- **Alimentación:** con solo USB la tarjeta se cae al encender el WiFi; usar fuente
+  externa de 9–12 V ≥ 1 A.
+- **WiFi + BLE:** el ahorro de energía del módem WiFi queda en su valor por defecto
+  (encendido); es lo que permite que convivan.
 
-## Presupuesto de recursos
+## Memoria (llenar en la tarjeta)
 
-Compilado con Arduino-ESP32 2.0.17 (`espressif32 @ 6.9.0`), NimBLE-Arduino 2.6.0,
-AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1 y ArduinoJson 7.4.3.
+RAM libre de partida: ~153 KB tras soft reboot. Sistema de archivos: 2 MB, 1,84 MB libres.
 
-| Medida | Valor | Fuente |
-|---|---|---|
-| Binario fase 1 (sistema + WiFi + NTP) | 753.161 B (52,2 % de 1,375 MiB) | `pio run` |
-| Binario fase 1.5 (`esp32`: + NimBLE + web + JSON) | 1.009.121 B (70,0 %) | `pio run` |
-| Binario fase 1.5 + sonda TLS (`esp32_probe`) | 1.169.241 B (81,1 %) | `pio run` |
-| Binario fase 2 (`esp32`: + MAX31865 + `/api/status`) | 1.024.241 B (71,0 %) | `pio run` |
-| Binario fase 2 + sonda TLS | 1.184.169 B (82,1 %) | `pio run` |
-| RAM estática fase 2 / con sonda | 63.576 B / 65.376 B | `pio run` |
-| Heap libre tras WiFi | — | serial: `tras WiFi` |
-| Heap libre tras NimBLE | — | serial: `tras NimBLE` |
-| Heap libre tras servidor web | — | serial: `tras web` |
-| Heap mínimo durante TLS | — | serial: `TLS GET` (sonda) |
+| Etapa (serial `mem: tras …`) | gc libre | idf libre | idf bloque mayor |
+|---|---|---|---|
+| arranque | — | — | — |
+| wifi | — | — | — |
+| ble | — | — | — |
+| web | — | — | — |
+| mínimo tras 24 h (`/api/status`) | — | — | — |
 
-Margen estimado para las fases 2–5 (MAX31865, LittleFS, sincronización, alertas,
-API): ~270 KB sobre la sonda. Se mantiene el plan A de particiones (con OTA).
+## Validación en la tarjeta (M0 + M1)
 
-### Validación en la tarjeta (fases 1, 1.5 y 2)
-
-1. `cp include/secrets.example.h include/secrets.h` y poner el WiFi.
-2. `pio run -e esp32_probe -t upload && pio device monitor`
-3. En el serial: motivo del reset, `conectado: IP …`, `hora sincronizada`, las
-   líneas `heap tras …` y `TLS GET → 204`. Copiar los valores de heap a la tabla.
-4. LED: parpadeo lento sin WiFi → doble destello esperando NTP → latido cada 3 s.
-5. Cada minuto sale una línea `ble: anuncios … BTHome …`. Con los sensores
-   flasheados, "nuevos" debe crecer y "cifrados" e "inválidos" deben quedar en 0.
-6. Abrir `http://<ip>/`: los sensores aparecen en "Sensores sin asignar".
-   Asignar las MAC según [docs/FLASHEO_PVVX.md](docs/FLASHEO_PVVX.md).
-7. `http://<ip>/api/latest` devuelve el JSON descrito arriba.
-8. PT100: cada 30 s el serial imprime `RTD1 culata: T=… R=… raw=…` y lo mismo para
-   `RTD2 exterior`. Comparar con la referencia de MicroPython (RTD1 27,50 °C /
-   110,70 Ω; RTD2 28,83 °C / 111,21 Ω, con la temperatura del momento).
-   `/api/status` → `rtd[].health` debe ser `ok` y `spi_errors` debe quedar en 0.
-9. Heap con WiFi + NimBLE + web: `/api/status` → `heap.free` y `heap.min`. Copiarlos
-   a la tabla de arriba.
+1. Cerrar Thonny. `python tools/deploy.py`. Debe terminar con `✓ la app arranca…`.
+2. `python tools/deploy.py logs`: motivo del reset, `watchdog activo: 90 s`, las
+   líneas `mem: tras …`, `conectando a "IA-KJ " (6 caracteres)`, `conectado: IP …`
+   y `hora sincronizada`. Copiar la memoria a la tabla de arriba.
+3. LED: parpadeo lento sin WiFi → doble destello esperando NTP → destello cada 3 s.
+4. Cada minuto: línea `estado` y `BLE: N anuncios, N BTHome, N nuevos…`, más una
+   línea por sensor (MAC, canal, T, H, batería, RSSI).
+5. `http://<ip>/`: los sensores aparecen en "Sensores sin asignar". Asignar las MAC
+   en `device/config.py` → `CHANNELS` según [docs/FLASHEO_PVVX.md](docs/FLASHEO_PVVX.md)
+   y volver a desplegar.
+6. `http://<ip>/api/latest` y `http://<ip>/api/status` responden JSON.
+7. Modo seguro: `python tools/deploy.py safe` → la consola dice `MODO SEGURO`;
+   esperar 2 minutos: no debe haber reinicio por WDT. `python tools/deploy.py run`.
+8. Recuperación con BOOT: mantener BOOT, pulsar EN → `MODO SEGURO (botón BOOT presionado)`.
 
 ## Pendientes
 
-- [x] Rref 430 Ω coherente con la medición en MicroPython (110,70 Ω a 27,50 °C).
-- [ ] Comparar las lecturas del firmware con la referencia de MicroPython.
+- [ ] Subir el tag `arduino-v0.2.0` desde el PC (el entorno de la sesión no puede
+      subir tags): `git fetch origin && git tag arduino-v0.2.0 origin/arduino-legacy && git push origin arduino-v0.2.0`.
+- [ ] Copiar `Clean_Max31865.py` y `Dirty_Max31865.py` a `device/lib/rtd/legacy/` (referencia para M2).
+- [ ] Llenar la tabla de memoria.
 - [ ] Confirmar si GPIO34 lee el selector RS232/RS485.
 - [ ] Nombre final del proyecto.
-- [ ] MAC de cada LYWSD03MMC después del flasheo (anotarlas en `src/core/channels.cpp`).
+- [ ] MAC de cada LYWSD03MMC después del flasheo (en `device/config.py`).
 - [ ] Bot de Telegram (token y chat_id) y Google Sheet de destino.
 - [ ] Cuotas vigentes de Apps Script (fase 5).
