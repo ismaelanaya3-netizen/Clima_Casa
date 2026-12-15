@@ -19,7 +19,7 @@ El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 |---|---|---|
 | M0 | Estructura MicroPython, `config.py`, modo seguro, `tools/deploy.py` | ✅ · ⏳ validar en tarjeta |
 | M1 | Sistema (WDT, LED, logs, memoria, motivo del reset), WiFi, NTP, escaneo BLE pasivo + parser BTHome + tabla por MAC, servidor asyncio, `/api/latest` v1, `/api/status`, página mínima | ✅ 32 pruebas en CPython · ⏳ validar con sensores |
-| M2 | PT100 / MAX31865 (SPI hw modo 1 o SoftSPI), IEC 60751, fallas, T y R por serial | ⏳ |
+| M2 | PT100 / MAX31865: SPI hw modo 1 (con respaldo SoftSPI), one-shot asíncrono, doble lectura, fallas, IEC 60751, T/R/raw por serial; NTP con rotación de servidores | ✅ 46 pruebas (chip simulado) · ⏳ validar en tarjeta |
 | 3 | Agregador de 5 min y almacenamiento (registro de 29 B, ≥ 90 días) | ⏳ |
 | 4 | API completa y dashboard | ⏳ |
 | 5 | Sincronización a Apps Script y alertas Telegram | ⏳ |
@@ -38,7 +38,8 @@ device/                 lo que se copia a la tarjeta (raíz del sistema de archi
     core/    clock (monotónico), timeutil, channels, latest (/api/latest v1)
     ble/     bthome (parser), sensors (tabla por MAC), scanner (gap_scan pasivo)
     web/     server (HTTP asyncio), api (rutas JSON)
-    rtd/ storage/ sync/ alerts/   (fases M2–5)
+    rtd/     pt100 (IEC 60751), max31865 (driver), manager (tarea); legacy/ = referencia, no se sube
+    storage/ sync/ alerts/   (fases 3–5)
   www/index.html        página mínima (se sube comprimida en gzip)
 tests/                  pruebas unittest en CPython (lógica pura)
 tools/deploy.py         despliegue por mpremote
@@ -183,6 +184,7 @@ RAM libre de partida: ~153 KB tras soft reboot. Sistema de archivos: 2 MB, 1,84 
 |---|---|---|---|
 | arranque | — | — | — |
 | wifi | — | — | — |
+| rtd | — | — | — |
 | ble | — | — | — |
 | web | — | — | — |
 | mínimo tras 24 h (`/api/status`) | — | — | — |
@@ -203,6 +205,19 @@ RAM libre de partida: ~153 KB tras soft reboot. Sistema de archivos: 2 MB, 1,84 
 7. Modo seguro: `python tools/deploy.py safe` → la consola dice `MODO SEGURO`;
    esperar 2 minutos: no debe haber reinicio por WDT. `python tools/deploy.py run`.
 8. Recuperación con BOOT: mantener BOOT, pulsar EN → `MODO SEGURO (botón BOOT presionado)`.
+
+## Validación en la tarjeta (M2)
+
+1. `python tools/deploy.py` y `python tools/deploy.py logs`.
+2. Al arrancar: `RTD1 Superficie culata: SPI hw 400 kHz (SCK 14 MOSI 13 MISO 12 CS 2)`
+   y lo mismo para RTD2. Si dice `sin respuesta por SPI hw` y luego `SPI soft`, el
+   respaldo funcionó: anotarlo (los flancos lentos no le sirven al periférico hw).
+3. Cada 30 s: `[rtd] RTD1 Superficie culata: T=27.50 °C  R=110.70 Ω  raw=8436  (ok, hw)`.
+   Comparar con la referencia y, sobre todo, el **raw** (ver TROUBLESHOOTING → Rref).
+4. `http://<ip>/`: "Superficie culata" y "Exterior sombra" muestran T (sin humedad).
+   `/api/latest` trae su `t`; `delta_ext` aparece con el exterior `ok`.
+5. `/api/status` → `rtd[]`: `health: "ok"`, `spi_errors` en 0, `bus` (`hw` o `soft`).
+6. NTP: el log dice `hora sincronizada con <servidor>`; `/api/status` → `time.ntp_host`.
 
 ## Pendientes
 

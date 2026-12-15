@@ -108,30 +108,63 @@ activo: la tarjeta se reinicia sola a los 90 s.
 
 ## PT100 / MAX31865
 
-> El driver MicroPython llega en la fase M2; esta sección describe lo previsto.
+Cada 30 s el serial imprime una línea por canal (no va al log de `/api/status`
+para no llenarlo; los cambios de estado sí):
 
-Cada 30 s el serial imprimirá una línea por canal con T y R. **Referencia**
-(medida en esta tarjeta con MicroPython y SoftSPI en los mismos pines):
+```
+[rtd] RTD1 Superficie culata: T=27.49 °C  R=110.70 Ω  raw=8436  (ok, hw)
+[rtd] RTD2 Exterior sombra: T=28.81 °C  R=111.21 Ω  raw=8475  (ok, hw)
+```
 
-| Canal | T | R |
+**Referencia** (medida en esta tarjeta con MicroPython y SoftSPI en los mismos pines):
+
+| Canal | T | R | raw esperado con Rref 430 Ω |
+|---|---|---|---|
+| RTD1 (HSPI 14/13/12, CS 2) | 27,50 °C | 110,70 Ω | 8436 |
+| RTD2 (VSPI 18/23/19, CS 5) | 28,83 °C | 111,21 Ω | 8475 |
+
+### Rref: comparar el raw, no solo la temperatura
+
+Las librerías legacy traen Rref **distintas por defecto**: `Clean_Max31865.py`
+usa 429,5 Ω y `Dirty_Max31865.py` 431,2 Ω. El firmware usa 430 Ω en ambos canales
+(`config.RTD_REF_OHMS`). Si la medición de referencia se hizo con esos valores por
+defecto, el **mismo** chip daría:
+
+| Canal | raw (Rref legacy) | T con Rref 430 Ω |
 |---|---|---|
-| RTD1 (HSPI 14/13/12, CS 2) | 27,50 °C | 110,70 Ω |
-| RTD2 (VSPI 18/23/19, CS 5) | 28,83 °C | 111,21 Ω |
+| RTD1 (Clean, 429,5 Ω) | ~8446 | ~27,83 °C (+0,33) |
+| RTD2 (Dirty, 431,2 Ω) | ~8451 | ~28,03 °C (−0,80) |
 
-Juntas, las dos sondas difieren ~1,3 °C. Es un offset propio de cada sonda: se
-corrige con la calibración, no en el driver.
+Es decir, parte de la diferencia de ~1,3 °C entre sondas puede venir de la Rref de
+cada librería y no de las sondas. El raw no depende de la Rref: si el firmware
+muestra raw ≈ 8446 / 8451 a la misma temperatura, la diferencia era de software.
+El ajuste fino se hace en la calibración (offset por canal), no en el driver.
 
-| Síntoma | Causa probable | Qué hacer |
+### Estados (`/api/status` → `rtd[].health`)
+
+| Estado / mensaje | Causa probable | Qué hacer |
 |---|---|---|
-| Config leída `0x00` o `0xFF` | MISO sin señal, CS o reloj mal, chip sin alimentación | Revisar `config.RTD` y la alimentación de 5 V del MAX31865 |
-| Errores SPI intermitentes con `RTD_SPI_MODE = "hw"` | Flancos lentos por los diodos | Bajar `RTD_SPI_BAUD` (p. ej. 200000) o volver a `"soft"` |
-| Falla `REFIN- bajo (FORCE- abierto)` | FORCE− o RTDIN− sueltos | Revisar el jumper 2/3 y las borneras (rojo F+, rojo RTDIN+, azul RTDIN−) |
-| Fuera de rango con R≈430 Ω | Sonda abierta | Revisar el cable de la PT100 |
-| Fuera de rango con R≈0 Ω | Sonda en corto | Revisar el cable de la PT100 |
-| T estable pero ~2,5 °C de diferencia con la referencia | Rref distinta de 430 Ω o jumpers en 2 hilos | Medir Rref, revisar los jumpers ("3" y "2/3 wire" cerrado, "2 Wire" abierto) |
+| `no_response` (config leída `0xFF` o `0x00`) | MISO sin señal, CS o reloj mal, chip sin alimentación | Revisar `config.RTD` y los 5 V del MAX31865 |
+| `sin respuesta por SPI hw` → funciona con `soft` | El periférico hw no tolera los flancos lentos | Bajar `RTD_SPI_BAUD` (p. ej. 200000) o fijar `RTD_SPI_MODE = "soft"` |
+| `spi_error` intermitente | Las dos lecturas del RTD difieren: ruido o reloj alto | Bajar `RTD_SPI_BAUD` |
+| `fault` 0x10/0x08 `FORCE- abierto` | FORCE− o RTDIN− sueltos | Revisar el jumper 2/3 y las borneras (rojo F+, rojo RTDIN+, azul RTDIN−) |
+| `out_of_range` con R≈430 Ω (`sonda abierta`) | Sonda abierta | Revisar el cable de la PT100 |
+| `out_of_range` con R≈0 Ω (`sonda en corto`) | Sonda en corto | Revisar el cable de la PT100 |
+| T estable pero ~2,5 °C de diferencia | Rref distinta de 430 Ω o jumpers en 2 hilos | Medir Rref, revisar jumpers ("3" y "2/3 wire" cerrado, "2 Wire" abierto) |
 
-Comprobación rápida de Rref: a ~25 °C una PT100 marca ~109,7 Ω. Si la lectura de R
-está desplazada en la misma proporción en los dos canales, la Rref no es 430 Ω.
+Tras 3 errores seguidos el canal queda sin dato (`"t": null`); mientras tanto se
+conserva la última lectura buena. El bias solo se enciende durante cada medición
+(~75 ms) para evitar autocalentamiento.
+
+---
+
+## NTP
+
+Se prueban en orden `time.google.com`, `co.pool.ntp.org`, `pool.ntp.org` y
+`time.cloudflare.com` (3 s por intento), empezando por el último que funcionó. El
+log dice `hora sincronizada con <servidor>`; los fallos salen como
+`<servidor> falló: OSError(116)` (116 = ETIMEDOUT). Si fallan todos, se reintenta
+cada 60 s. Cada intento bloquea el lazo hasta ~3 s más el DNS.
 
 ---
 

@@ -15,7 +15,7 @@ _HDR = [("Cache-Control", "no-store"), ("Access-Control-Allow-Origin", "*")]
 
 channels = None
 table = None
-rtd = None          # lista de RtdSample (M2); None = aún sin PT100
+rtd = None          # lista de rtd.manager.RtdChannel; None = sin PT100
 rtd_state = "not_started"
 
 
@@ -56,12 +56,7 @@ def _rtd():
     if rtd is None:
         return rtd_state
     now = clock.ms()
-    out = []
-    for i, r in enumerate(rtd):
-        out.append({"index": i, "valid": r.valid,
-                    "t": round(r.temp_c100 / 100, 2) if r.valid else None,
-                    "age_s": (now - r.last_ms) // 1000 if r.last_ms else None})
-    return out
+    return [r.as_dict(now) for r in rtd]
 
 
 def status_dict():
@@ -86,7 +81,8 @@ def status_dict():
                  "rssi": wifi.rssi(), "reconnects": wifi.reconnects()},
         "time": {"valid": ts != 0, "ts": ts or None,
                  "local": timeutil.format_iso(ts, config.TZ_OFFSET_S) if ts else None,
-                 "last_ntp": ntp.last_sync or None, "ntp_syncs": ntp.syncs},
+                 "last_ntp": ntp.last_sync or None, "ntp_syncs": ntp.syncs,
+                 "ntp_host": ntp.last_host, "ntp_failures": ntp.failures},
         "ble": ble,
         "sensors": _sensors(now_ms),
         "rtd": _rtd(),

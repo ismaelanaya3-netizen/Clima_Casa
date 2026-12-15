@@ -20,8 +20,10 @@ LED_ACTIVE_HIGH = True
 # por hardware: SPI(1)=HSPI 14/13/12 y SPI(2)=VSPI 18/23/19.
 # MAX31865: modo 1 (polarity=0, phase=1), reloj ≤ 500 kHz (flancos lentos por
 # los diodos de adaptación de nivel).
-#   spi: "hw" = machine.SPI(id) · "soft" = machine.SoftSPI (lo que hoy funciona)
-RTD_SPI_MODE = "soft"
+#   "hw"   = machine.SPI(id) (SPI(1)/SPI(2) con sus pines nativos)
+#   "soft" = machine.SoftSPI en los mismos pines (lo validado con las librerías legacy)
+RTD_SPI_MODE = "hw"
+RTD_SPI_FALLBACK_SOFT = True   # si el chip no responde por hw, reintenta con SoftSPI
 RTD_SPI_BAUD = 400000
 RTD = (
     # canal,          spi_id, sck, mosi, miso, cs
@@ -74,7 +76,8 @@ HOSTNAME = "clima-casa"
 WIFI_CONNECT_TIMEOUT_S = 20
 WIFI_BACKOFF_MIN_S = 5
 WIFI_BACKOFF_MAX_S = 300
-NTP_HOST = "pool.ntp.org"
+NTP_HOSTS = ("time.google.com", "co.pool.ntp.org", "pool.ntp.org", "time.cloudflare.com")
+NTP_TIMEOUT_S = 3         # por intento (DNS aparte); se rota al siguiente servidor
 NTP_RESYNC_S = 6 * 3600
 NTP_RETRY_S = 60
 TZ_OFFSET_S = -5 * 3600   # Colombia, sin horario de verano (solo para mostrar)

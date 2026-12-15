@@ -1,6 +1,6 @@
 # app.py — Aplicación Clima Casa (MicroPython 1.22). La arranca main.py.
 #
-# Tareas asyncio: WiFi, NTP, escaneo BLE, servidor web, memoria y LED. El lazo
+# Tareas asyncio: PT100, WiFi, NTP, escaneo BLE, servidor web, memoria y LED. El lazo
 # principal alimenta el watchdog cada segundo e imprime una línea de estado
 # cada config.STATUS_LOG_S.
 #
@@ -16,6 +16,7 @@ from ble import scanner
 from ble.sensors import SensorTable
 from core import clock, timeutil
 from core.channels import Channels, format_mac
+from rtd import manager as rtd
 from system import led, log, mem, ntp, reset, wdt, wifi
 from web import api, server
 
@@ -70,7 +71,15 @@ async def main():
 
     channels = Channels(config.CHANNELS)
     table = SensorTable(config.BLE_MAX_SENSORS)
-    api.setup(channels, table)
+    try:
+        samples = rtd.start()
+        asyncio.create_task(rtd.task())
+    except Exception as e:  # noqa: BLE001 — sin PT100 el resto sigue
+        log.error("rtd", "no arrancó: %r", e)
+        samples = None
+        api.rtd_state = "error"
+    api.setup(channels, table, samples)
+    mem.stage("rtd")
 
     if secrets is None or not getattr(secrets, "WIFI_SSID", ""):
         log.error("wifi", "falta secrets.py con WIFI_SSID/WIFI_PASS (ver secrets_example.py)")
