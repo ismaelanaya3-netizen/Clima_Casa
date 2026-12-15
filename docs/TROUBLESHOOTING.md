@@ -135,10 +135,12 @@ defecto, el **mismo** chip daría:
 | RTD1 (Clean, 429,5 Ω) | ~8446 | ~27,83 °C (+0,33) |
 | RTD2 (Dirty, 431,2 Ω) | ~8451 | ~28,03 °C (−0,80) |
 
-Es decir, parte de la diferencia de ~1,3 °C entre sondas puede venir de la Rref de
-cada librería y no de las sondas. El raw no depende de la Rref: si el firmware
-muestra raw ≈ 8446 / 8451 a la misma temperatura, la diferencia era de software.
-El ajuste fino se hace en la calibración (offset por canal), no en el driver.
+**Resultado en la tarjeta (2026-12-14, firmware M2, ya estable):** RTD1 raw 8438
+(27,56 °C) y RTD2 raw 8472 (28,71 °C), casi idénticos a los raw esperados con
+430 Ω (8436 / 8475). La referencia se tomó con 430 Ω, así que la hipótesis de la
+Rref de las librerías queda **descartada**. La diferencia de ~1,1–1,3 °C entre
+sondas es real (sonda o ubicación): se mide con las dos juntas y se corrige con
+un offset por canal en la calibración, no en el driver.
 
 ### Estados (`/api/status` → `rtd[].health`)
 
