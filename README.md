@@ -17,7 +17,7 @@ necesario para compilar, flashear y mantener el proyecto.
 | 0 | Estructura, pines, configuración, particiones | ✅ |
 | 1 | Sistema (watchdog, LED, logs, heap, motivo del reset), WiFi, NTP, sonda TLS | ✅ compila · ⏳ validar en tarjeta |
 | 1.5 | Corte vertical: escaneo NimBLE + parser BTHome + tabla por MAC + `/api/latest` + página mínima | ✅ compila · ⏳ validar con sensores |
-| 2 | RTD (MAX31865) | ⏳ |
+| 2 | RTD (MAX31865): driver propio, one-shot, fallas, serial T/R; `/api/status` | ✅ compila · ⏳ validar en tarjeta |
 | 3 | Agregador de 5 min y almacenamiento en LittleFS | ⏳ |
 | 4 | API completa y dashboard | ⏳ |
 | 5 | Sincronización a Apps Script y alertas Telegram | ⏳ |
@@ -77,12 +77,13 @@ caso de RAM antes de escribir la sincronización y las alertas (fase 5).
 pio run -e esp32_probe -t upload && pio device monitor
 ```
 
-## API (fase 1.5)
+## API
 
 | Método | Ruta | Descripción |
 |---|---|---|
 | GET | `/` | Página mínima: tarjetas por canal, refresco cada 10 s, sensores sin asignar |
 | GET | `/api/latest` | Último valor por canal. Formato v1 estable (lo usa el Roku) |
+| GET | `/api/status` | Diagnóstico: heap libre y mínimo, WiFi, hora, BLE, sensores, RTD (T, R, raw, fallas), últimos eventos |
 
 Ejemplo de `/api/latest`:
 
@@ -140,6 +141,8 @@ dan ~88 días (plan B: ~78 días). Objetivo: 60–75 días. Se confirma en la fa
 - **GPIO2 (CS de RTD #1)** debe estar en bajo o flotante para el modo descarga.
   Si el flasheo por USB falla, mantener presionado BOOT durante la carga.
 - **GPIO9/GPIO10 (RS232)** son de la flash interna: el RS232 queda fuera de servicio.
+- Diagnóstico detallado (GPIO12 y eFuse, SSID con espacio, alimentación por USB,
+  PT100): [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
 - **WiFi + BLE:** con ambos activos, el modo de ahorro del módem WiFi debe quedar
   encendido (`WiFi.setSleep(true)`, el valor por defecto); desactivarlo provoca
   un abort en el coexistidor.
@@ -154,7 +157,9 @@ AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1 y ArduinoJson 7.4.3.
 | Binario fase 1 (sistema + WiFi + NTP) | 753.161 B (52,2 % de 1,375 MiB) | `pio run` |
 | Binario fase 1.5 (`esp32`: + NimBLE + web + JSON) | 1.009.121 B (70,0 %) | `pio run` |
 | Binario fase 1.5 + sonda TLS (`esp32_probe`) | 1.169.241 B (81,1 %) | `pio run` |
-| RAM estática fase 1.5 / con sonda | 58.760 B / 60.560 B | `pio run` |
+| Binario fase 2 (`esp32`: + MAX31865 + `/api/status`) | 1.024.241 B (71,0 %) | `pio run` |
+| Binario fase 2 + sonda TLS | 1.184.169 B (82,1 %) | `pio run` |
+| RAM estática fase 2 / con sonda | 63.576 B / 65.376 B | `pio run` |
 | Heap libre tras WiFi | — | serial: `tras WiFi` |
 | Heap libre tras NimBLE | — | serial: `tras NimBLE` |
 | Heap libre tras servidor web | — | serial: `tras web` |
@@ -163,7 +168,7 @@ AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1 y ArduinoJson 7.4.3.
 Margen estimado para las fases 2–5 (MAX31865, LittleFS, sincronización, alertas,
 API): ~270 KB sobre la sonda. Se mantiene el plan A de particiones (con OTA).
 
-### Validación en la tarjeta (fases 1 y 1.5)
+### Validación en la tarjeta (fases 1, 1.5 y 2)
 
 1. `cp include/secrets.example.h include/secrets.h` y poner el WiFi.
 2. `pio run -e esp32_probe -t upload && pio device monitor`
@@ -175,10 +180,17 @@ API): ~270 KB sobre la sonda. Se mantiene el plan A de particiones (con OTA).
 6. Abrir `http://<ip>/`: los sensores aparecen en "Sensores sin asignar".
    Asignar las MAC según [docs/FLASHEO_PVVX.md](docs/FLASHEO_PVVX.md).
 7. `http://<ip>/api/latest` devuelve el JSON descrito arriba.
+8. PT100: cada 30 s el serial imprime `RTD1 culata: T=… R=… raw=…` y lo mismo para
+   `RTD2 exterior`. Comparar con la referencia de MicroPython (RTD1 27,50 °C /
+   110,70 Ω; RTD2 28,83 °C / 111,21 Ω, con la temperatura del momento).
+   `/api/status` → `rtd[].health` debe ser `ok` y `spi_errors` debe quedar en 0.
+9. Heap con WiFi + NimBLE + web: `/api/status` → `heap.free` y `heap.min`. Copiarlos
+   a la tabla de arriba.
 
 ## Pendientes
 
-- [ ] Verificar Rref (430 Ω): a ~25 °C la PT100 debe marcar ~109,7 Ω.
+- [x] Rref 430 Ω coherente con la medición en MicroPython (110,70 Ω a 27,50 °C).
+- [ ] Comparar las lecturas del firmware con la referencia de MicroPython.
 - [ ] Confirmar si GPIO34 lee el selector RS232/RS485.
 - [ ] Nombre final del proyecto.
 - [ ] MAC de cada LYWSD03MMC después del flasheo (anotarlas en `src/core/channels.cpp`).

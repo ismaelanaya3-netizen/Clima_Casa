@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 #define FW_NAME    "clima-casa"
-#define FW_VERSION "0.1.0"
+#define FW_VERSION "0.2.0"
 
 namespace cfg {
 
@@ -31,6 +31,23 @@ constexpr uint8_t  kMaxTrackedSensors = 24;   // asignados + vecinos BTHome
 // Un canal sin datos por más de este tiempo se marca "ok": false (y es el
 // umbral de la alerta "sensor sin datos" de la fase 5).
 constexpr uint32_t kSensorStaleS = 15 * 60;
+
+// ---------------------------------------------------------------------------
+// RTD (PT100 + MAX31865). Se leen por sondeo (DRDY no llega al ESP32) en modo
+// "one-shot": se enciende el bias solo durante la medición para no calentar
+// la sonda.
+// ---------------------------------------------------------------------------
+constexpr float    kRtdRefOhms     = 430.0f;  // Rref 430 Ω 0,1 % (nota del esquemático)
+constexpr float    kRtdR0Ohms      = 100.0f;  // PT100
+constexpr uint8_t  kRtdWires       = 3;       // jumpers en "3" y "2/3 wire" cerrado
+constexpr bool     kRtdFilter50Hz  = false;   // red de Colombia: 60 Hz
+constexpr uint32_t kRtdSpiHz       = 400000;  // lento: flancos por diodos + pull-ups
+constexpr uint32_t kRtdReadEveryMs = 30000;
+constexpr uint32_t kRtdBiasSettleMs = 10;     // bias encendido antes de convertir
+constexpr uint32_t kRtdConversionMs = 65;     // one-shot: 52 ms (60 Hz) / 62,5 ms (50 Hz)
+// Rango plausible: fuera de él la lectura se descarta (sonda abierta o en corto).
+constexpr float    kRtdMinValidC = -40.0f;
+constexpr float    kRtdMaxValidC = 125.0f;
 
 // ---------------------------------------------------------------------------
 // Tiempo (guardar SIEMPRE en UTC; la zona solo se usa para mostrar)

@@ -5,7 +5,9 @@
 // secrets.h está en .gitignore: nunca se sube al repositorio.
 #pragma once
 
-// WiFi de la casa
+// WiFi de la casa. El SSID se usa EXACTO, sin recortar: si el nombre de la
+// red termina en espacio, el espacio va dentro de las comillas ("IA-KJ ").
+// Ver docs/TROUBLESHOOTING.md.
 #define SECRET_WIFI_SSID "mi-red"
 #define SECRET_WIFI_PASS "mi-clave"
 

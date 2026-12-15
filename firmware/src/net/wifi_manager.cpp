@@ -47,7 +47,9 @@ void startAttempt(uint32_t now_ms) {
   g_ev_disconnected = false;
   WiFi.begin(g_ssid, g_pass);
   enter(State::Connecting, now_ms);
-  LOGI("wifi", "conectando a \"%s\"…", g_ssid);
+  // Se muestra el largo para detectar espacios al final del SSID.
+  LOGI("wifi", "conectando a \"%s\" (%u caracteres)…", g_ssid,
+       static_cast<unsigned>(strlen(g_ssid)));
 }
 
 void scheduleRetry(uint32_t now_ms) {

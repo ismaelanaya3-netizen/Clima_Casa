@@ -8,6 +8,7 @@
 #include "net/time_sync.h"
 #include "net/time_util.h"
 #include "net/wifi_manager.h"
+#include "rtd/rtd_manager.h"
 #include "secrets_resolve.h"
 #include "system/heap_monitor.h"
 #include "system/log.h"
@@ -91,6 +92,8 @@ void setup() {
   cc::wifi::begin(SECRET_WIFI_SSID, SECRET_WIFI_PASS);
   logHeap("WiFi");
 
+  cc::rtd::begin();
+
   cc::ble::begin();
   logHeap("NimBLE");
 
@@ -108,6 +111,7 @@ void loop() {
   cc::timesync::tick(now, cc::wifi::connected());
   cc::heap::tick(now);
   cc::ble::tick(now);
+  cc::rtd::tick(now);
 
 #if defined(CC_SIZE_PROBE) && CC_SIZE_PROBE
   cc::probe::tick(now, cc::wifi::connected(), cc::timesync::valid());
