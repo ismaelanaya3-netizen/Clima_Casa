@@ -3,6 +3,8 @@
 #include <Arduino.h>
 
 #include "app_config.h"
+#include "ble/ble_scanner.h"
+#include "core/channels.h"
 #include "net/time_sync.h"
 #include "net/time_util.h"
 #include "net/wifi_manager.h"
@@ -13,10 +15,19 @@
 #include "system/size_probe.h"
 #include "system/status_led.h"
 #include "system/watchdog.h"
+#include "web/web_server.h"
 
 namespace {
 
 uint32_t g_last_status_ms = 0;
+cc::Channels g_channels;
+
+void logHeap(const char* stage) {
+  const cc::heap::Stats s = cc::heap::stats();
+  LOGI("heap", "tras %-8s libre %6lu  mín %6lu  bloque %6lu", stage,
+       static_cast<unsigned long>(s.free_bytes), static_cast<unsigned long>(s.min_free_bytes),
+       static_cast<unsigned long>(s.largest_block));
+}
 
 void updateLed() {
   using cc::led::Pattern;
@@ -43,6 +54,13 @@ void logStatus() {
        static_cast<unsigned long>(h.min_free_bytes),
        static_cast<unsigned long>(h.largest_block), cc::wifi::stateName(), ip,
        cc::wifi::rssi(), when);
+
+  const cc::ble::Stats b = cc::ble::stats();
+  LOGI("ble", "anuncios %lu | BTHome %lu: nuevos %lu, dup %lu, cifrados %lu, inválidos %lu, parciales %lu",
+       static_cast<unsigned long>(b.adverts), static_cast<unsigned long>(b.bthome),
+       static_cast<unsigned long>(b.packets), static_cast<unsigned long>(b.duplicates),
+       static_cast<unsigned long>(b.encrypted), static_cast<unsigned long>(b.invalid),
+       static_cast<unsigned long>(b.partial));
 }
 
 }  // namespace
@@ -66,12 +84,18 @@ void setup() {
   cc::watchdog::begin(cfg::kWdtTimeoutS);
   cc::watchdog::addCurrentTask();
 
+  g_channels.loadDefaults();
+  logHeap("arranque");
+
   cc::timesync::begin();
   cc::wifi::begin(SECRET_WIFI_SSID, SECRET_WIFI_PASS);
+  logHeap("WiFi");
 
-#if defined(CC_SIZE_PROBE) && CC_SIZE_PROBE
-  cc::probe::begin();
-#endif
+  cc::ble::begin();
+  logHeap("NimBLE");
+
+  cc::web::begin(&g_channels);
+  logHeap("web");
 
   logStatus();
 }
@@ -83,6 +107,7 @@ void loop() {
   cc::wifi::tick(now);
   cc::timesync::tick(now, cc::wifi::connected());
   cc::heap::tick(now);
+  cc::ble::tick(now);
 
 #if defined(CC_SIZE_PROBE) && CC_SIZE_PROBE
   cc::probe::tick(now, cc::wifi::connected(), cc::timesync::valid());

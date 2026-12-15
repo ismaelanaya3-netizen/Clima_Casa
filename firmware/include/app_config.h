@@ -19,6 +19,19 @@ constexpr uint8_t kBleChannels = 7;  // hab_bebe … cocina (LYWSD03MMC + pvvx)
 constexpr uint8_t kRtdChannels = 2;  // rtd_culata, rtd_exterior (PT100)
 constexpr uint8_t kChannels    = kBleChannels + kRtdChannels;
 
+// Canal de referencia para "¿Ventilar ahora?" y delta_ext en /api/latest.
+constexpr const char* kExteriorChannelId = "rtd_exterior";
+
+// ---------------------------------------------------------------------------
+// BLE
+// ---------------------------------------------------------------------------
+constexpr uint16_t kBleScanIntervalMs = 100;  // escaneo pasivo continuo:
+constexpr uint16_t kBleScanWindowMs   = 30;   // 30 de cada 100 ms, convive con WiFi
+constexpr uint8_t  kMaxTrackedSensors = 24;   // asignados + vecinos BTHome
+// Un canal sin datos por más de este tiempo se marca "ok": false (y es el
+// umbral de la alerta "sensor sin datos" de la fase 5).
+constexpr uint32_t kSensorStaleS = 15 * 60;
+
 // ---------------------------------------------------------------------------
 // Tiempo (guardar SIEMPRE en UTC; la zona solo se usa para mostrar)
 // ---------------------------------------------------------------------------

@@ -1,11 +1,10 @@
-// size_probe.h — Sonda de tamaño y RAM (solo en el entorno esp32_probe).
+// size_probe.h — Sonda TLS (solo en el entorno esp32_probe).
 //
-// Enlaza los componentes pesados de las fases siguientes (NimBLE, servidor
-// web asíncrono, ArduinoJson y una conexión TLS) para medir:
-//   - el tamaño real del binario (pio run -e esp32_probe -t size)
-//   - el heap libre tras iniciar cada componente y el mínimo durante TLS
-// Además cuenta los anuncios BTHome (UUID 0xFCD2) recibidos, como adelanto
-// de la fase 1.5. No forma parte del firmware normal.
+// Desde la fase 1.5 NimBLE y el servidor web son parte del firmware normal;
+// la sonda agrega lo que aún falta medir: una conexión TLS (WiFiClientSecure
+// + HTTPClient) con el escaneo BLE en pausa, cada 10 minutos, y registra el
+// heap mínimo durante la conexión. Así se mide el binario "completo" y el
+// peor caso de RAM antes de escribir sync/ y alerts/ (fase 5).
 #pragma once
 
 #include <stdint.h>
@@ -14,7 +13,6 @@
 
 namespace cc::probe {
 
-void begin();
 void tick(uint32_t now_ms, bool wifi_connected, bool time_valid);
 
 }  // namespace cc::probe

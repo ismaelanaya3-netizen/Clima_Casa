@@ -10,11 +10,19 @@ cd "$(dirname "$0")/.."
 UNITY_DIR=test/.unity
 BUILD_DIR=test/.build
 UNITY_TAG=v2.6.0
+AJSON_DIR=test/.unity/ArduinoJson
+AJSON_TAG=v7.4.3   # misma versión que lib_deps
 
 if [[ ! -f "$UNITY_DIR/src/unity.c" ]]; then
   echo "Descargando Unity $UNITY_TAG…"
   git -c advice.detachedHead=false clone -q --depth 1 --branch "$UNITY_TAG" \
     https://github.com/ThrowTheSwitch/Unity.git "$UNITY_DIR"
+fi
+
+if [[ ! -f "$AJSON_DIR/src/ArduinoJson.h" ]]; then
+  echo "Descargando ArduinoJson $AJSON_TAG…"
+  git -c advice.detachedHead=false clone -q --depth 1 --branch "$AJSON_TAG" \
+    https://github.com/bblanchon/ArduinoJson.git "$AJSON_DIR"
 fi
 
 # Fuentes puras: líneas "+<…>" dentro de [env:native].
@@ -32,7 +40,7 @@ for dir in test/test_*/; do
   [[ $# -gt 0 && "$name" != "$1" ]] && continue
   echo "== $name"
   g++ -std=c++17 -Wall -Wextra -Werror -O1 -g -DCC_NATIVE=1 \
-    -Iinclude -Isrc -I"$UNITY_DIR/src" \
+    -Iinclude -Isrc -Itest/shims -I"$UNITY_DIR/src" -I"$AJSON_DIR/src" \
     "$dir"/*.cpp "${SRCS[@]}" "$BUILD_DIR/unity.o" \
     -o "$BUILD_DIR/$name"
   "$BUILD_DIR/$name" || fails=$((fails + 1))

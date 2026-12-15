@@ -15,8 +15,8 @@ necesario para compilar, flashear y mantener el proyecto.
 | Fase | Contenido | Estado |
 |---|---|---|
 | 0 | Estructura, pines, configuración, particiones | ✅ |
-| 1 | Sistema (watchdog, LED, logs, heap, motivo del reset), WiFi, NTP, sonda de tamaño | ✅ compila · ⏳ validar en tarjeta |
-| 1.5 | Corte vertical: escaneo NimBLE + parser BTHome + tabla por MAC + `/api/latest` + página mínima | ⏳ |
+| 1 | Sistema (watchdog, LED, logs, heap, motivo del reset), WiFi, NTP, sonda TLS | ✅ compila · ⏳ validar en tarjeta |
+| 1.5 | Corte vertical: escaneo NimBLE + parser BTHome + tabla por MAC + `/api/latest` + página mínima | ✅ compila · ⏳ validar con sensores |
 | 2 | RTD (MAX31865) | ⏳ |
 | 3 | Agregador de 5 min y almacenamiento en LittleFS | ⏳ |
 | 4 | API completa y dashboard | ⏳ |
@@ -66,19 +66,48 @@ cd firmware
 ./test/run_native_gpp.sh
 ```
 
-### Medir tamaño (sonda de la fase 1)
+### Sonda TLS (`esp32_probe`)
 
-El entorno `esp32_probe` enlaza NimBLE, AsyncWebServer, ArduinoJson y una
-conexión TLS de prueba, para conocer el tamaño real del binario antes de cerrar
-las particiones:
+El entorno `esp32_probe` agrega al firmware una conexión TLS de prueba
+(`https://www.google.com/generate_204`) cada 10 minutos, con el escaneo BLE en
+pausa, y registra el heap mínimo durante la conexión. Sirve para medir el peor
+caso de RAM antes de escribir la sincronización y las alertas (fase 5).
 
 ```bash
-pio run -e esp32_probe -t size
 pio run -e esp32_probe -t upload && pio device monitor
 ```
 
-Por serial imprime el heap libre/mínimo después de iniciar cada componente. Anotar
-los resultados en la sección "Presupuesto de recursos".
+## API (fase 1.5)
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/` | Página mínima: tarjetas por canal, refresco cada 10 s, sensores sin asignar |
+| GET | `/api/latest` | Último valor por canal. Formato v1 estable (lo usa el Roku) |
+
+Ejemplo de `/api/latest`:
+
+```json
+{
+  "v": 1, "ts": 1765684800, "uptime_s": 3600,
+  "channels": [
+    {"id": "hab_bebe", "name": "Habitación bebé", "t": 27.84, "h": 61.2,
+     "bat": 92, "rssi": -71, "age_s": 45, "ok": true},
+    {"id": "rtd_exterior", "name": "Exterior sombra", "t": 24.1, "h": null,
+     "bat": null, "rssi": null, "age_s": 12, "ok": true}
+  ],
+  "delta_ext": {"hab_bebe": 3.74},
+  "unassigned": [{"mac": "A4:C1:38:12:34:56", "t": 25.31, "h": 57.9, "bat": 100,
+                  "rssi": -62, "age_s": 3}]
+}
+```
+
+- `ts`: epoch UTC, o `null` mientras no haya hora por NTP.
+- Cada canal trae siempre las 8 claves; un dato que falta va como `null`, nunca como 0.
+- `ok`: hay temperatura y tiene menos de 15 min.
+- `delta_ext`: canal menos exterior, solo para canales `ok` y si el exterior está `ok`.
+- `unassigned`: sensores BTHome cuya MAC no está en ningún canal (ver
+  [docs/FLASHEO_PVVX.md](docs/FLASHEO_PVVX.md)).
+- Compatibilidad: se pueden **agregar** campos. Quitar o renombrar un campo obliga a subir `v`.
 
 ## Particiones (4 MB, con OTA)
 
@@ -122,32 +151,36 @@ AsyncTCP 3.6.1, ESPAsyncWebServer 3.12.1 y ArduinoJson 7.4.3.
 
 | Medida | Valor | Fuente |
 |---|---|---|
-| Binario firmware fase 1 (`esp32`) | 753.161 B (52,2 % de 1,375 MiB) | `pio run` |
-| Binario sonda (`esp32_probe`: + NimBLE, web, JSON, TLS) | 1.158.761 B (80,4 %) | `pio run` |
-| RAM estática fase 1 / sonda | 48.524 B / 57.376 B | `pio run` |
-| Heap libre tras WiFi | — | serial, sonda |
-| Heap libre tras NimBLE | — | serial, sonda |
-| Heap libre tras servidor web | — | serial, sonda |
-| Heap mínimo durante TLS | — | serial, sonda |
+| Binario fase 1 (sistema + WiFi + NTP) | 753.161 B (52,2 % de 1,375 MiB) | `pio run` |
+| Binario fase 1.5 (`esp32`: + NimBLE + web + JSON) | 1.009.121 B (70,0 %) | `pio run` |
+| Binario fase 1.5 + sonda TLS (`esp32_probe`) | 1.169.241 B (81,1 %) | `pio run` |
+| RAM estática fase 1.5 / con sonda | 58.760 B / 60.560 B | `pio run` |
+| Heap libre tras WiFi | — | serial: `tras WiFi` |
+| Heap libre tras NimBLE | — | serial: `tras NimBLE` |
+| Heap libre tras servidor web | — | serial: `tras web` |
+| Heap mínimo durante TLS | — | serial: `TLS GET` (sonda) |
 
 Margen estimado para las fases 2–5 (MAX31865, LittleFS, sincronización, alertas,
-API): ~280 KB. Se mantiene el plan A de particiones (con OTA).
+API): ~270 KB sobre la sonda. Se mantiene el plan A de particiones (con OTA).
 
-### Validación de la fase 1 en la tarjeta
+### Validación en la tarjeta (fases 1 y 1.5)
 
-1. `pio run -e esp32_probe -t upload && pio device monitor`
-2. Verificar en el serial: motivo del reset, conexión WiFi, `hora sincronizada`,
-   las líneas `heap tras …` y la línea `TLS GET … → 204`.
-3. Copiar los valores de heap a la tabla de arriba.
-4. Con los sensores ya flasheados, la línea `BLE: … BTHome` debe contar anuncios.
-5. `http://<ip>/probe` devuelve el heap y los contadores en JSON.
-6. LED: parpadeo lento sin WiFi → doble destello esperando NTP → latido cada 3 s.
+1. `cp include/secrets.example.h include/secrets.h` y poner el WiFi.
+2. `pio run -e esp32_probe -t upload && pio device monitor`
+3. En el serial: motivo del reset, `conectado: IP …`, `hora sincronizada`, las
+   líneas `heap tras …` y `TLS GET → 204`. Copiar los valores de heap a la tabla.
+4. LED: parpadeo lento sin WiFi → doble destello esperando NTP → latido cada 3 s.
+5. Cada minuto sale una línea `ble: anuncios … BTHome …`. Con los sensores
+   flasheados, "nuevos" debe crecer y "cifrados" e "inválidos" deben quedar en 0.
+6. Abrir `http://<ip>/`: los sensores aparecen en "Sensores sin asignar".
+   Asignar las MAC según [docs/FLASHEO_PVVX.md](docs/FLASHEO_PVVX.md).
+7. `http://<ip>/api/latest` devuelve el JSON descrito arriba.
 
 ## Pendientes
 
 - [ ] Verificar Rref (430 Ω): a ~25 °C la PT100 debe marcar ~109,7 Ω.
 - [ ] Confirmar si GPIO34 lee el selector RS232/RS485.
 - [ ] Nombre final del proyecto.
-- [ ] MAC de cada LYWSD03MMC después del flasheo.
+- [ ] MAC de cada LYWSD03MMC después del flasheo (anotarlas en `src/core/channels.cpp`).
 - [ ] Bot de Telegram (token y chat_id) y Google Sheet de destino.
 - [ ] Cuotas vigentes de Apps Script (fase 5).
