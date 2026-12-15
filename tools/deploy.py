@@ -119,7 +119,11 @@ def big():
     if esp32 is None:
         return 0
     return max(b for _t, _f, b, _m in esp32.idf_heap_info(esp32.HEAP_DATA))
-MODS = ("config", "core.clock", "core.timeutil", "system.log", "core.channels",
+# Primero los módulos del sistema (congelados o en C): así su costo no se
+# atribuye al primer módulo de la app que los importa.
+BASE = ("micropython", "struct", "json", "machine", "asyncio", "network", "bluetooth",
+        "ntptime", "socket", "ssl")
+MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "core.channels",
         "core.latest", "ble.bthome", "ble.sensors", "system.reset", "system.wdt",
         "system.mem", "system.led", "system.wifi", "system.ntp", "rtd.pt100",
         "rtd.max31865", "rtd.manager", "web.jsonstream", "ble.scanner",
@@ -138,7 +142,7 @@ for m in MODS:
     gc.collect()
     b = gc.mem_alloc()
     print("  %-16s +%6d B   vivo %6d B   bloque idf %6d%s" % (m, b - a, b, big(), err))
-print("MEMPROFILE total módulos: %d B (montón inicial de Python: 57344 B)" % (b - base))
+print("MEMPROFILE total: %d B vivos tras importar todo (montón inicial de Python: 57344 B)" % b)
 """
 
 
