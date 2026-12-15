@@ -14,7 +14,7 @@
 import json
 import os
 
-from core.channels import format_mac, parse_mac
+from core.channels import SENSOR_RANGE, format_mac, parse_mac
 
 # Límites de cada umbral (mínimo, máximo).
 RANGES = {
@@ -26,8 +26,6 @@ RANGES = {
 T_OFF_MAX = 10.0      # °C
 H_OFF_MAX = 20.0      # %
 NAME_MAX = 32
-# Rango del SENSOR (°C): el plausible de cada canal debe caber aquí.
-SENSOR_RANGE = {"ble": (0, 60), "rtd": (-40, 125)}
 PLAUS_MIN_SPAN = 1
 
 
@@ -45,7 +43,8 @@ class Settings:
         self.channels = channels
         self.th = dict(defaults)
         self.saves = 0
-        plausible = plausible or {}
+        if plausible is None:
+            return                     # se reconstruye en caliente: no tocar los canales
         for c in channels.items:
             lo, hi = plausible.get(c.id) or plausible.get(c.kind) or SENSOR_RANGE[c.kind]
             s_lo, s_hi = SENSOR_RANGE[c.kind]
@@ -150,8 +149,10 @@ class Settings:
     def as_dict(self):
         chans = {}
         for c in self.channels.items:
-            o = {"name": c.name, "t_off": c.t_offset_c100 / 100,
-                 "t_min": c.t_min, "t_max": c.t_max}
+            o = {"name": c.name, "t_off": c.t_offset_c100 / 100}
+            if c.t_min is not None:
+                o["t_min"] = c.t_min
+                o["t_max"] = c.t_max
             if c.kind == "ble":
                 o["mac"] = format_mac(c.mac) if c.mac is not None else ""
                 o["h_off"] = c.h_offset_p100 / 100

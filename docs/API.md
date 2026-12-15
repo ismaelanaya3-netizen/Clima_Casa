@@ -109,11 +109,13 @@ cuerpo JSON de hasta 2 KB, cambios parciales:
 **Conexiones** (memoria de ESP-IDF, ver `web/server.py`): se responde **una
 petición a la vez** (`HTTP_MAX_CONN` = 1); otra que llegue mientras tanto recibe
 `503` con `Retry-After: 1` (una página recibe un HTML que se recarga solo). Hasta
-`HTTP_MAX_OPEN` (3) sockets abiertos contando las preconexiones del navegador; uno
-más se cierra sin respuesta. Las respuestas salen en trozos de `HTTP_CHUNK` (1 KB)
-con `HTTP_PACE_MS` (15 ms) entre trozos, para que lwIP no retenga la respuesta
-entera en memoria de ESP-IDF. **Clientes propios (Roku, scripts): reintentar ante
-503** y no abrir conexiones en paralelo.
+`HTTP_MAX_OPEN` (2) sockets abiertos contando las preconexiones del navegador; uno
+más se cierra sin respuesta. Las respuestas salen en trozos de `HTTP_CHUNK` = 1440 B
+(un segmento TCP completo: con trozos menores, Nagle + el ACK retardado del
+navegador acumulaban la respuesta en ESP-IDF). Tras cada trozo, si el ESP-IDF libre
+está bajo `HTTP_IDF_FLOOR` (5 KB) se esperan los ACK (hasta `HTTP_IDF_WAIT_MS`, 1 s)
+antes del siguiente. **Clientes propios (Roku, scripts): reintentar ante 503** y no
+abrir conexiones en paralelo.
 
 `/api/status` → `mem`: `gc_free` / `gc_min_free` (montón de Python, actual y
 mínimo desde el arranque), `idf_free`, `idf_largest` (bloque contiguo mayor: el que
@@ -125,12 +127,15 @@ pesimista y no dice cuándo pasó. Para el efecto del dashboard usar `http`.
 `/api/status` → `http`: `served`, `rejected` (503 por ocupado), `refused` (cerradas
 por exceso de sockets), `errors`, `active` (sockets abiertos), `busy` (respuestas
 en curso), `idf_min_resp` (ESP-IDF libre mínimo medido tras cada trozo enviado,
-desde el arranque) e `idf_min_last` (durante la última respuesta).
+desde el arranque), `idf_min_last` (durante la última respuesta), `idf_waits` y
+`idf_wait_ms` (trozos que esperaron por el piso de ESP-IDF y tiempo total).
 
-`/api/status` → `ble_min`: capturas por minuto de los últimos 15 minutos (ver
-[TROUBLESHOOTING → BLE](TROUBLESHOOTING.md#ble)): `rows[]` con `t` (hora local),
-`all` (anuncios de cualquier dispositivo), `bthome`, `idf_min` (ESP-IDF libre mínimo
-de ese minuto) y `sensors` = `{canal o MAC: [anuncios, hueco_máx_s]}`.
+`/api/status` → `ble_min`: capturas por minuto de los últimos `BLE_PERMIN_KEEP`
+(10) minutos (ver [TROUBLESHOOTING → BLE](TROUBLESHOOTING.md#ble)): `rows[]` con
+`t` (hora local), `all` (anuncios de cualquier dispositivo), `bthome`, `idf_min`
+(ESP-IDF libre mínimo de ese minuto) y `sensors` = `{canal: [anuncios,
+hueco_máx_s]}` (canales con MAC aunque tengan 0; `otros` = BTHome sin canal). Memoria
+fija (~1 KB); `BLE_PERMIN_KEEP = 0` lo apaga.
 
 `/api/status` → `reset`: `hw` (causa de hardware) y `app` (motivo según la RTC, ver
 [TROUBLESHOOTING → Motivo del reinicio](TROUBLESHOOTING.md#motivo-del-reinicio)),

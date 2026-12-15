@@ -14,10 +14,10 @@
 import json
 
 import config
-from core import clock, history, timeutil
-from core.channels import format_mac
+from core import clock, timeutil
+from core.channels import SENSOR_RANGE, format_mac
+from core.lazy import unload
 from core.latest import build_latest
-from core.settings import SENSOR_RANGE
 from storage import record
 from system import health, log
 from web.jsonstream import Lazy, chunks
@@ -28,18 +28,29 @@ _HDR = [("Cache-Control", "no-store"), ("Access-Control-Allow-Origin", "*")]
 channels = None
 table = None
 store = None        # storage.store.Store; None = sin almacenamiento
-settings = None     # core.settings.Settings
+th = None           # umbrales vigentes (dict); core.settings se carga solo al usarlo
+settings_path = "/config.json"
 rtd = None          # lista de rtd.manager.RtdChannel; None = sin PT100
 rtd_state = "not_started"
 
 
 def setup(chs, sensor_table, rtd_samples=None, data_store=None, user_settings=None):
-    global channels, table, rtd, store, settings
+    """user_settings: el core.settings.Settings ya cargado (se toman sus umbrales
+    y su ruta; el objeto no se guarda) o directamente el dict de umbrales."""
+    global channels, table, rtd, store, th, settings_path
     channels = chs
     table = sensor_table
     rtd = rtd_samples
     store = data_store
-    settings = user_settings
+    th = getattr(user_settings, "th", user_settings)
+    settings_path = getattr(user_settings, "path", settings_path)
+
+
+def _settings():
+    """Settings sobre los canales y umbrales vigentes (importa core.settings)."""
+    from core.settings import Settings
+
+    return Settings(settings_path, channels, th)
 
 
 def latest_dict():
@@ -58,6 +69,9 @@ def _err(status, msg):
 def history_route(req):
     if store is None:
         return _err(503, "sin almacenamiento")
+    from core import history     # bajo demanda: el generador lo retiene mientras transmite
+
+    unload("core.history")         # se libera cuando termina la respuesta
     last = store.last()
     try:
         ids, frm, to, step = history.parse_args(
@@ -72,7 +86,8 @@ def history_route(req):
 
 
 def channels_route(_req):
-    d = settings.as_dict()
+    d = _settings().as_dict()
+    unload("core.settings")
     d["list"] = [{"id": c.id, "kind": c.kind,
                   "rtd": c.rtd_index if c.kind == "rtd" else None} for c in channels.items]
     d["exterior"] = config.EXTERIOR_ID
@@ -116,12 +131,18 @@ def config_route(req):
         d = json.loads(req.body)
     except ValueError:
         return _err(400, "JSON inválido")
+    global th
+    s = _settings()
     try:
-        settings.update(d)
+        s.update(d)
+        th = s.th
     except ValueError as e:
         return _err(400, str(e))
     except OSError as e:
         return _err(500, "no se pudo guardar: %r" % e)
+    finally:
+        s = None
+        unload("core.settings")
     log.info("web", "configuración actualizada (/config.json)")
     return channels_route(req)
 
@@ -162,16 +183,20 @@ def _storage():
 
 def _ble_min(scanner):
     """Capturas por sensor y por minuto (ver ble/capture.py)."""
-    def name_of(mac):
-        c = channels.by_mac(mac)
-        return c.id if c is not None else format_mac(mac)
-
-    rows = scanner.per_min.as_list(name_of, scanner.minute_label)
-    assigned = [c.id for c in channels.items if c.kind == "ble" and c.mac is not None]
-    for r in rows:
-        for cid in assigned:
-            if cid not in r["sensors"]:
-                r["sensors"][cid] = [0, None]       # ni un anuncio en ese minuto
+    pm = scanner.per_min
+    ble = [c for c in channels.items if c.kind == "ble"]
+    rows = []
+    if pm is not None:
+        for m, a, b, i, per in pm.rows():
+            sensors = {}
+            for k, (n, g) in enumerate(per):
+                if k < len(ble):
+                    if ble[k].mac is not None or n:      # asignado (aunque sea 0) o con datos
+                        sensors[ble[k].id] = [n, g if n else None]
+                elif n:
+                    sensors["otros"] = [n, g if n else None]
+            rows.append({"t": scanner.minute_label(m), "all": a, "bthome": b, "idf_min": i,
+                         "sensors": sensors})
     return {"scan_interval_ms": config.BLE_SCAN_INTERVAL_US // 1000,
             "scan_window_ms": config.BLE_SCAN_WINDOW_US // 1000,
             "note": "sensors: [anuncios, hueco_max_s]; all: anuncios de cualquier dispositivo",

@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.5.3-mpy"
+FW_VERSION = "0.5.4-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -96,13 +96,19 @@ THRESHOLDS = {
 HISTORY_MAX_DAYS = 7          # /api/history: máximo por consulta
 
 # ---------------------------------------------------------------------------
-# BLE (escaneo pasivo continuo: 30 ms de cada 100 ms, convive con WiFi)
+# BLE (escaneo pasivo continuo; convive con WiFi por la coexistencia del ESP32)
 # ---------------------------------------------------------------------------
-BLE_SCAN_INTERVAL_US = 100000
-BLE_SCAN_WINDOW_US = 30000
+# Valores en múltiplos de 625 µs (NimBLE los trunca a esa unidad). Intervalo
+# 96,875 ms: NO divide 2500 ms (el intervalo de pvvx) ni 10 000 ms, ni está
+# cerca de 102,4 ms (beacon WiFi). Con 100 ms la fase de un sensor sin retardo
+# aleatorio quedaba fija respecto a la ventana: minutos en cero y sensores que
+# se turnaban (prueba A, 30/100). Ventana 87,5 ms = 90 % (prueba B: 10–17
+# capturas/min por sensor, sin minutos vacíos). Ver TROUBLESHOOTING → BLE.
+BLE_SCAN_INTERVAL_US = 96875     # 155 × 625 µs
+BLE_SCAN_WINDOW_US = 87500       # 140 × 625 µs (90 %)
 BLE_RING_SLOTS = 16       # anuncios BTHome en cola entre la IRQ y la tarea
 BLE_MAX_SENSORS = 16      # asignados + vecinos BTHome (~300 B de RAM c/u)
-BLE_PERMIN_KEEP = 15      # minutos de capturas por sensor en /api/status → ble_min
+BLE_PERMIN_KEEP = 10      # minutos de capturas por sensor en /api/status → ble_min (0 = apagado; ~1 KB fijo)
 
 # ---------------------------------------------------------------------------
 # Red y hora
@@ -122,10 +128,12 @@ TZ_OFFSET_S = -5 * 3600   # Colombia, sin horario de verano (solo para mostrar)
 # ---------------------------------------------------------------------------
 HTTP_PORT = 80
 HTTP_MAX_CONN = 1         # respuestas a la vez; otra petición recibe 503 (memoria ESP-IDF)
-HTTP_MAX_OPEN = 3         # sockets abiertos (incl. preconexiones del navegador); más → se cierran
+HTTP_MAX_OPEN = 2         # sockets abiertos (incl. preconexiones del navegador); más → se cierran
 HTTP_TIMEOUT_S = 3        # para recibir la petición completa
-HTTP_CHUNK = 1024         # bytes por escritura al socket
-HTTP_PACE_MS = 15         # pausa entre trozos: lwIP no acumula la respuesta entera
+HTTP_CHUNK = 1440         # bytes por escritura = 1 segmento TCP (MSS de lwIP); ver web/server.py
+HTTP_PACE_MS = 10         # pausa mínima entre trozos
+HTTP_IDF_FLOOR = 5120     # ESP-IDF libre: por debajo, esperar los ACK antes del siguiente trozo…
+HTTP_IDF_WAIT_MS = 1000   # …hasta este tiempo por trozo (luego se sigue igual)
 
 # ---------------------------------------------------------------------------
 # Robustez
@@ -139,7 +147,7 @@ MEM_CHECK_S = 10
 MEM_WARN_BYTES = 20000      # gc.mem_free() por debajo → aviso
 MEM_CRITICAL_BYTES = 8000   # por debajo durante MEM_CRITICAL_CHECKS → reinicio
 MEM_CRITICAL_CHECKS = 3
-LOG_RING = 24               # últimos eventos visibles en /api/status
+LOG_RING = 16               # últimos eventos en /api/status (sin la línea de estado)
 STATUS_LOG_S = 60           # línea de estado por serial
 GC_THRESHOLD_BYTES = 8192   # gc.threshold(): recolecta cada N bytes asignados
 MEM_MARKS_S = (180, 600, 1800, 3600, 6 * 3600, 24 * 3600)  # fotos de memoria

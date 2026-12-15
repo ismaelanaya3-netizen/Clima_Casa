@@ -17,8 +17,8 @@ import config
 from ble import scanner
 from ble.sensors import SensorTable
 from core import aggregate, clock, timeutil
+from core.lazy import unload
 from core.channels import Channels, format_mac
-from core.settings import Settings
 from rtd import manager as rtd
 from storage import record
 from storage.store import Store
@@ -54,12 +54,11 @@ def _status_line(channels, table):
              m["idf_largest"], m["idf_min_free"], wifi.state,
              timeutil.format_iso(ts, config.TZ_OFFSET_S) if ts else "sin hora")
     log.info("estado", scanner.summary())
-    r = scanner.per_min.last_row()
+    r = scanner.per_min.last_row() if scanner.per_min is not None else None
     if r is not None:
-        per = r[4]
-        txt = ", ".join("%s %d (hueco %ds)" % (
-            channels.by_mac(m).id if channels.by_mac(m) is not None else format_mac(m)[-5:],
-            e[0], e[1] // 1000) for m, e in per.items())
+        names = [c.id for c in channels.items if c.kind == "ble"] + ["otros"]
+        txt = ", ".join("%s %d (hueco %ds)" % (names[i], n, g)
+                        for i, (n, g) in enumerate(r[4]) if n)
         log.info("estado", "BLE min %s: %s | todos %d | idf mín %s", scanner.minute_label(r[0]),
                  txt or "ningún BTHome", r[1], r[3])
     now = clock.ms()
@@ -168,9 +167,12 @@ async def main():
     log.info("sys", "watchdog activo: %d s", config.WDT_TIMEOUT_MS // 1000)
 
     channels = Channels(config.CHANNELS)
+    from core.settings import Settings   # solo para cargar /config.json; luego se descarga
+
     settings = Settings("/config.json", channels, config.THRESHOLDS,
                         getattr(config, "PLAUSIBLE_C", None))
     applied, err = settings.load()     # antes de precargar: trae MAC y offsets
+    Settings = None
     if err:
         log.error("sys", "/config.json ignorado (%s): se usan los valores de config.py", err)
     elif applied:
@@ -188,6 +190,8 @@ async def main():
     if store is not None:
         _seed(ble, table, store, len(rtd_chs))
     api.setup(channels, table, samples, store, settings)
+    settings = None
+    unload("core.settings")            # ~4 KB: se vuelve a cargar solo al editar
     health.stage("rtd")
 
     if secrets is None or not getattr(secrets, "WIFI_SSID", ""):
@@ -200,7 +204,13 @@ async def main():
 
     try:
         health.risk("ble_init")       # un cuelgue aquí se informa como hard@ble_init
-        scanner.start(table)
+        slot = {c.id: i for i, c in enumerate(ble)}
+
+        def mac_slot(mac):
+            c = channels.by_mac(mac)
+            return slot.get(c.id) if c is not None else None
+
+        scanner.start(table, mac_slot, len(ble))
         asyncio.create_task(scanner.task())
     except Exception as e:  # noqa: BLE001 — sin BLE la web y la hora siguen
         log.error("ble", "no arrancó: %r", e)

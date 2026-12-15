@@ -89,6 +89,21 @@ class TestOneAtATime(unittest.TestCase):
         self.assertEqual((st["active"], st["busy"]), (0, 0))
         self.assertGreaterEqual(st["rejected"], 2)
 
+    def test_full_segments_and_idf_floor_wait(self):
+        frees = iter([3000, 3500, 9000] + [9000] * 200)    # 1.er trozo: bajo el piso
+        saved = server._idf_free
+        server._idf_free = lambda: next(frees)
+        w0, ms0 = server.idf_waits, server.idf_wait_ms
+        try:
+            w = asyncio.run(_get("/api/big"))
+        finally:
+            server._idf_free = saved
+        body = w.writes[1:]                                 # sin la cabecera
+        self.assertTrue(all(n == config.HTTP_CHUNK for n in body[:-1]))
+        self.assertEqual(sum(body), 7000)
+        self.assertEqual((server.idf_waits - w0, server.idf_wait_ms - ms0), (1, 40))
+        self.assertEqual(server.stats()["idf_min_last"], 3000)
+
     def test_too_many_open_sockets_closed_without_reply(self):
         server.active = config.HTTP_MAX_OPEN
         try:

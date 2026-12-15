@@ -54,7 +54,8 @@ class Stats:
 
 
 stats = Stats()
-per_min = PerMinute(config.BLE_PERMIN_KEEP)   # capturas por sensor y minuto (ver capture.py)
+per_min = None          # capture.PerMinute: capturas por sensor y minuto (se crea en start)
+slot_of = None          # mac (bytes) → ranura del canal BLE o None (sin asignar)
 _TICK_LOOPS = 25                               # muestreo cada 25 × 200 ms = 5 s
 
 
@@ -91,9 +92,12 @@ def _start_scan():
     _scanning = True
 
 
-def start(sensor_table):
-    global _ble, table
+def start(sensor_table, mac_to_slot=None, n_slots=0):
+    global _ble, table, per_min, slot_of
     table = sensor_table
+    slot_of = mac_to_slot
+    if config.BLE_PERMIN_KEEP:
+        per_min = PerMinute(config.BLE_PERMIN_KEEP, n_slots)
     _ble = bluetooth.BLE()
     _ble.active(True)
     _ble.irq(_irq)
@@ -107,7 +111,8 @@ def _drain(now_ms):
     while _tail != _head:
         slot = _ring[_tail]
         mac = bytes(slot[0:6])
-        per_min.seen(mac, now_ms)
+        if per_min is not None:
+            per_min.seen(slot_of(mac) if slot_of is not None else None, now_ms)
         rssi = slot[6] - 256 if slot[6] > 127 else slot[6]
         status, reading = bthome.parse(memoryview(slot)[8:8 + slot[7]])
         _tail = (_tail + 1) % len(_ring)
@@ -144,15 +149,13 @@ def minute_label(m):
 
 
 def _tick():
+    if per_min is None:
+        return
     try:
         free = health.idf()[0]
     except Exception:  # noqa: BLE001
         free = None
-    m = minute_now()
-    closed = per_min.last_row()
-    per_min.tick(m, stats.adverts, stats.bthome, free)
-    if per_min.last_row() is not closed and table is not None:
-        per_min.forget(set(s.mac for s in table.values()))
+    per_min.tick(minute_now(), stats.adverts, stats.bthome, free)
 
 
 async def task():

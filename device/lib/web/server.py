@@ -10,8 +10,14 @@
 #     · se responde UNA petición a la vez (config.HTTP_MAX_CONN); si llega otra
 #       mientras tanto recibe 503 + Retry-After (el dashboard reintenta; una
 #       página recibe un HTML que se recarga solo);
-#     · se envía en trozos de config.HTTP_CHUNK con una pausa de
-#       config.HTTP_PACE_MS entre trozos: lwIP no acumula toda la respuesta;
+#     · se envía en trozos de config.HTTP_CHUNK = 1440 B, EXACTAMENTE un segmento
+#       TCP (MSS de lwIP en ESP-IDF). Con trozos menores, Nagle (activo en lwIP;
+#       TCP_NODELAY no se puede poner desde MicroPython 1.22.1) retiene cada
+#       segmento chico hasta el ACK, el navegador demora el ACK (ACK retardado,
+#       40–200 ms) y lo que se sigue escribiendo se acumula en ESP-IDF;
+#     · tras cada trozo se mide el ESP-IDF libre y, si está por debajo de
+#       config.HTTP_IDF_FLOOR, se espera (hasta config.HTTP_IDF_WAIT_MS) a que
+#       los ACK lo devuelvan antes de mandar el siguiente;
 #     · sockets abiertos a la vez (incluye los que aún no mandan la petición,
 #       p. ej. las preconexiones del navegador): config.HTTP_MAX_OPEN; uno más se
 #       cierra sin respuesta. La petición se lee con tiempo límite
@@ -61,6 +67,8 @@ refused = 0         # cerradas sin respuesta: demasiados sockets abiertos
 errors = 0
 idf_min_resp = None     # ESP-IDF libre mínimo medido durante respuestas
 idf_min_last = None     # … durante la última respuesta
+idf_waits = 0           # trozos que esperaron a que ESP-IDF se recuperara
+idf_wait_ms = 0         # tiempo total de esas esperas
 _buf = bytearray(_CHUNK)
 _BUSY_HTML = ('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2">'
               "<p>Clima Casa: ocupado, reintentando…</p>")
@@ -78,15 +86,24 @@ def _idf_free():
 async def _put(writer, data):
     """Escribe un trozo, espera a que lwIP lo tome y deja pasar HTTP_PACE_MS
     para que el cliente confirme antes del siguiente (búferes de ESP-IDF)."""
-    global idf_min_resp, idf_min_last
+    global idf_min_resp, idf_min_last, idf_waits, idf_wait_ms
     writer.write(data)
     await writer.drain()
     f = _idf_free()
-    if f is not None:
-        if idf_min_last is None or f < idf_min_last:
-            idf_min_last = f
-        if idf_min_resp is None or f < idf_min_resp:
-            idf_min_resp = f
+    if f is None:
+        f = 1 << 30             # CPython (pruebas)
+    if idf_min_last is None or f < idf_min_last:
+        idf_min_last = f
+    if idf_min_resp is None or f < idf_min_resp:
+        idf_min_resp = f
+    waited = 0
+    while f < config.HTTP_IDF_FLOOR and waited < config.HTTP_IDF_WAIT_MS:
+        await asyncio.sleep(0.02)
+        waited += 20
+        f = _idf_free() or 0
+    if waited:
+        idf_waits += 1
+        idf_wait_ms += waited
     if config.HTTP_PACE_MS:
         await asyncio.sleep(config.HTTP_PACE_MS / 1000)
 
@@ -148,17 +165,22 @@ async def _send_stream(writer, status, ctype, parts, extra, head_only):
         await _put(writer, _head(status, ctype, None, extra))
         if head_only:
             return
-        batch = []
-        size = 0
+        # Se llena _buf (una sola respuesta a la vez: se comparte con _static)
+        # y sale en trozos de exactamente _CHUNK bytes.
+        n = 0
         for p in parts:
-            batch.append(p)
-            size += len(p)
-            if size >= _CHUNK:
-                await _put(writer, "".join(batch).encode())
-                batch = []
-                size = 0
-        if batch:
-            await _put(writer, "".join(batch).encode())
+            b = memoryview(p.encode() if isinstance(p, str) else p)
+            i = 0
+            while i < len(b):
+                k = min(_CHUNK - n, len(b) - i)
+                _buf[n:n + k] = b[i:i + k]
+                n += k
+                i += k
+                if n == _CHUNK:
+                    await _put(writer, _buf)
+                    n = 0
+        if n:
+            await _put(writer, memoryview(_buf)[:n])
     finally:
         # Si el cliente cortó a mitad, cierra el generador (y los archivos que
         # tenga abiertos, p. ej. /api/history) sin esperar al recolector.
@@ -332,4 +354,4 @@ async def start():
 def stats():
     return {"served": served, "rejected": rejected, "refused": refused, "errors": errors,
             "active": active, "busy": busy, "idf_min_resp": idf_min_resp,
-            "idf_min_last": idf_min_last}
+            "idf_min_last": idf_min_last, "idf_waits": idf_waits, "idf_wait_ms": idf_wait_ms}

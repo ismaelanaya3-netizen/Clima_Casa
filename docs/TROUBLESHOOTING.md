@@ -284,13 +284,24 @@ cada minuto; el detalle está en `/api/status` → `ble`.
 ### Captura baja (pocos anuncios por sensor)
 
 Cada minuto el log trae `BLE min HH:MM: hab_principal 3 (hueco 41s), sala 2 (52s) |
-todos 140 | idf mín 7400`, y `/api/status` → `ble_min` guarda los últimos 15
+todos 140 | idf mín 7400`, y `/api/status` → `ble_min` guarda los últimos 10
 minutos. Esperado con pvvx a 2,5 s: **24 anuncios/min por sensor** con escucha
 continua. Qué limita la captura, en orden:
 
-1. **Ventana de escaneo**: `BLE_SCAN_WINDOW_US / BLE_SCAN_INTERVAL_US` = 30/100 ms →
-   la radio escucha el **30 %** del tiempo. Cada anuncio se emite en los 3 canales
-   seguidos (~1 ms): en promedio se atrapa ~1 de cada 3. Techo teórico: ~7/min.
+1. **Ventana de escaneo**: con 30/100 ms la radio escuchaba el 30 % del tiempo
+   (techo ~7/min). Desde 0.5.4 el valor por defecto es **87,5/96,875 ms (90 %)**.
+   Prueba B en la tarjeta (90/100): 10–17 capturas/min por sensor, huecos típicos de
+   5–19 s (máx. 42 s), sin minutos vacíos.
+1b. **Aliasing** (minutos en cero y sensores que se turnan, prueba A): con un
+   intervalo de escaneo que divide el de anuncio (100 ms y 2500 ms), un sensor que
+   anuncia **sin** el retardo aleatorio de 0–10 ms de la norma BLE queda con la fase
+   casi fija respecto a la ventana y solo deriva con el error de su reloj: entra y
+   sale de la ventana en rachas de minutos. Simulación (60–120 min, 200 fases):
+   sin retardo y reloj +50 ppm, 30/100 da 67 % de minutos en cero (rachas de ~22
+   min) y 30/96,875 ninguno; con el retardo de la norma, ninguna configuración da
+   minutos en cero. Por eso el intervalo es 96,875 ms: no divide 2500 ni 10 000 ms
+   y no está cerca del beacon WiFi (102,4 ms). NimBLE trunca a múltiplos de 625 µs:
+   poner valores exactos (155 × 625 = 96 875).
 2. **Coexistencia con WiFi**: ESP32 tiene una sola radio; mientras WiFi transmite o
    espera un beacon, BLE no escucha. Con tráfico web (dashboard) baja más.
 3. **RSSI**: por debajo de ~−80 dBm se pierden paquetes aunque la radio escuche.
@@ -304,9 +315,23 @@ informes de anuncio, pero eso depende de que el lazo de Python atienda a tiempo,
 no del ESP-IDF libre. Para confirmarlo con datos: en `ble_min`, si `all` (todos los
 dispositivos) **no baja** en los minutos con `idf_min` bajo, la memoria no influye.
 
-Prueba A/B (10 min cada una, sin tocar nada más): ventana 30/100 y luego 90/100
-(`BLE_SCAN_WINDOW_US = 90000`, desplegar solo `config`). Si las capturas por sensor
-suben ~3× la limitante era la ventana; si apenas cambian, son RSSI o coexistencia.
+Con 90 % de ventana la captura media simulada (sin WiFi ni pérdidas de radio) es
+~22/min; lo que falta hasta las 10–17/min medidas es coexistencia con WiFi y RSSI.
+
+## Memoria del montón de Python que sube en los primeros minutos
+
+`mem.gc_alloc` sube unos KB en los primeros ~15 min y se estabiliza: son los
+anillos que se llenan, no una fuga. Desde 0.5.4 casi todo es de tamaño fijo:
+
+| Qué | Antes (lleno) | Desde 0.5.4 |
+|---|---|---|
+| `ble_min` | ~4 KB (listas y dicts por minuto, 15 min) | ~1 KB fijo reservado al arrancar (10 min) |
+| Log en `/api/status` → `events` | 24 × hasta 160 car., con la línea de estado de cada minuto | 16 × hasta 100 car., sin la línea de estado |
+| `core.settings` | ~4 KB siempre cargado | se carga al editar o pedir `/api/channels` y se descarga |
+| `core.history` | ~2 KB siempre cargado | se carga en cada `/api/history` y se libera al terminar |
+
+Para distinguir llenado de fuga: anotar `gc_alloc` a los 20, 60 y 180 min con el
+dashboard cerrado. Llenado = plano después de ~20 min; fuga = sigue subiendo.
 
 ## Modo envío (sync)
 

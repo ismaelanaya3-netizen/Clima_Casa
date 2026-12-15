@@ -6,6 +6,10 @@
 # (config.json); por ahora valen 0.
 
 
+# Rango del SENSOR (°C): el rango plausible de cada canal (core.settings) debe caber aquí.
+SENSOR_RANGE = {"ble": (0, 60), "rtd": (-40, 125)}
+
+
 def parse_mac(text):
     """'A4:C1:38:12:34:56' o 'a4-c1-…' → bytes de 6; None si es inválida o vacía."""
     if not text:
