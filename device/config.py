@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.4.0-mpy"
+FW_VERSION = "0.5.0-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -57,9 +57,30 @@ CHANNELS = (
     ("rtd_culata",      "Superficie culata",            "rtd", 0),
     ("rtd_exterior",    "Exterior sombra",              "rtd", 1),
 )
-EXTERIOR_ID = "rtd_exterior"
-BABY_ID = "hab_principal"   # donde está la cuna hoy
+# Lo editable en caliente (nombre, MAC y offsets de cada canal; umbrales) se
+# guarda en /config.json con POST /api/config y PISA estos valores al arrancar.
+# Los canales (id, tipo, orden) NO se editan por la API: definen el formato del
+# registro de 5 min.
+EXTERIOR_ID = "rtd_exterior"   # referencia para delta_ext y "¿Ventilar ahora?"
+# Canal donde duerme el bebé (hoy la cuna en la habitación principal). De aquí
+# salen el color de su tarjeta (baby_amber/baby_red), la referencia interior de
+# "¿Ventilar ahora?" y las alertas de temperatura (fase 5): nada lo fija en el código.
+BABY_ID = "hab_principal"
 SENSOR_STALE_S = 15 * 60       # sin datos más tiempo → "ok": false
+
+# Umbrales por defecto (editables por POST /api/config → /config.json).
+THRESHOLDS = {
+    "baby_amber": 24.0,       # °C: tarjeta del canal BABY_ID en ámbar desde aquí
+    "baby_red": 26.0,         # °C: en rojo por encima
+    "vent_margin": 0.5,       # °C: "¿Ventilar?" = sí si afuera está al menos esto más fresco
+    "alert_t_on": 27.0,       # °C: alerta de temperatura (fase 5)…
+    "alert_t_off": 26.5,      # …y se libera al bajar de aquí (histéresis)
+    "alert_min_s": 600,       # tiempo sobre el umbral antes de avisar
+    "alert_cooldown_s": 1800, # mínimo entre avisos
+    "stale_alert_s": 900,     # sensor sin datos → alerta
+    "bat_low": 15,            # % batería baja (aviso una vez al día)
+}
+HISTORY_MAX_DAYS = 7          # /api/history: máximo por consulta
 
 # ---------------------------------------------------------------------------
 # BLE (escaneo pasivo continuo: 30 ms de cada 100 ms, convive con WiFi)

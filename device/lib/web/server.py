@@ -1,6 +1,8 @@
 # server.py — Servidor HTTP/1.0 mínimo sobre asyncio.
 #
-# - Solo GET/HEAD; una petición por conexión (Connection: close).
+# - GET/HEAD para `routes`; POST solo para `post_routes`, con cuerpo de hasta
+#   MAX_BODY bytes (más → 413). De las cabeceras solo se guardan las de
+#   _KEEP (largo del cuerpo y token). Una petición por conexión (Connection: close).
 # - Máximo config.HTTP_MAX_CONN conexiones a la vez; las demás reciben 503.
 # - Lectura de la petición con tiempo límite (config.HTTP_TIMEOUT_S).
 # - Rutas: dict ruta → función(req) que devuelve (status, content_type, body,
@@ -23,10 +25,14 @@ _CHUNK = 512
 _TYPES = {"html": "text/html; charset=utf-8", "js": "application/javascript",
           "css": "text/css", "json": "application/json", "svg": "image/svg+xml",
           "ico": "image/x-icon", "txt": "text/plain; charset=utf-8"}
-_REASONS = {200: "OK", 400: "Bad Request", 404: "Not Found", 405: "Method Not Allowed",
+_REASONS = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
+            404: "Not Found", 405: "Method Not Allowed", 413: "Payload Too Large",
             500: "Internal Server Error", 503: "Service Unavailable"}
+_KEEP = ("content-length", "authorization", "x-token")
+MAX_BODY = 2048
 
 routes = {}
+post_routes = {}
 active = 0
 served = 0
 rejected = 0
@@ -35,18 +41,36 @@ _buf = bytearray(_CHUNK)
 
 
 class Request:
-    def __init__(self, method, path, query):
+    def __init__(self, method, path, query, headers=None):
         self.method = method
         self.path = path
         self.query = query
+        self.headers = headers or {}
+        self.body = None
 
 
-def _parse_query(q):
+def unquote(s):
+    """Decodifica %XX y '+' (lo que manda URLSearchParams del navegador)."""
+    if "%" not in s and "+" not in s:
+        return s
+    s = s.replace("+", " ")
+    parts = s.split("%")
+    out = bytearray(parts[0].encode())
+    for p in parts[1:]:
+        try:
+            out.append(int(p[:2], 16))
+            out.extend(p[2:].encode())
+        except ValueError:
+            out.extend(b"%" + p.encode())
+    return bytes(out).decode()
+
+
+def parse_query(q):
     out = {}
     for part in q.split("&"):
         if part:
             k, _, v = part.partition("=")
-            out[k] = v
+            out[unquote(k)] = unquote(v)
     return out
 
 
@@ -70,22 +94,29 @@ async def _head(writer, status, ctype, length, extra=None):
 
 
 async def _send_stream(writer, status, ctype, parts, extra, head_only):
-    await _head(writer, status, ctype, None, extra)
-    if head_only:
-        return
-    batch = []
-    size = 0
-    for p in parts:
-        batch.append(p)
-        size += len(p)
-        if size >= 256:
+    try:
+        await _head(writer, status, ctype, None, extra)
+        if head_only:
+            return
+        batch = []
+        size = 0
+        for p in parts:
+            batch.append(p)
+            size += len(p)
+            if size >= 256:
+                writer.write("".join(batch).encode())
+                await writer.drain()
+                batch = []
+                size = 0
+        if batch:
             writer.write("".join(batch).encode())
             await writer.drain()
-            batch = []
-            size = 0
-    if batch:
-        writer.write("".join(batch).encode())
-        await writer.drain()
+    finally:
+        # Si el cliente cortó a mitad, cierra el generador (y los archivos que
+        # tenga abiertos, p. ej. /api/history) sin esperar al recolector.
+        close = getattr(parts, "close", None)
+        if close is not None:
+            close()
 
 
 async def send(writer, status, ctype, body, extra=None, head_only=False):
@@ -134,16 +165,32 @@ async def _read_request(reader):
     line = await reader.readline()
     if not line:
         return None
-    # Descarta las cabeceras (no se usan).
+    headers = {}
     while True:
         h = await reader.readline()
         if not h or h == b"\r\n" or h == b"\n":
             break
+        k, sep, v = h.decode().partition(":")
+        k = k.strip().lower()
+        if sep and k in _KEEP:
+            headers[k] = v.strip()
     parts = line.decode().split()
     if len(parts) < 2:
         return Request("", "", {})
     path, _, query = parts[1].partition("?")
-    return Request(parts[0], path, _parse_query(query))
+    req = Request(parts[0], path, parse_query(query), headers)
+    if req.method == "POST":
+        try:
+            n = int(headers.get("content-length", "0"))
+        except ValueError:
+            n = -1
+        if n < 0 or n > MAX_BODY:
+            req.body = n                 # el despachador responde 413
+        elif n:
+            req.body = await reader.readexactly(n)
+        else:
+            req.body = b""
+    return req
 
 
 async def _handle(reader, writer):
@@ -162,10 +209,19 @@ async def _handle(reader, writer):
         if req is None:
             return
         head_only = req.method == "HEAD"
-        if req.method not in ("GET", "HEAD"):
-            await send(writer, 405, "text/plain", "solo GET\n")
+        if req.method == "POST":
+            handler = post_routes.get(req.path)
+            if handler is None:
+                await send(writer, 405, "application/json", '{"error":"metodo"}')
+                return
+            if isinstance(req.body, int):
+                await send(writer, 413, "application/json", '{"error":"cuerpo_grande"}')
+                return
+        elif req.method not in ("GET", "HEAD"):
+            await send(writer, 405, "application/json", '{"error":"metodo"}')
             return
-        handler = routes.get(req.path)
+        else:
+            handler = routes.get(req.path)
         if handler is not None:
             gc.collect()
             status, ctype, body, extra = handler(req)

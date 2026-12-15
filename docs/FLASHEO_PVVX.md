@@ -51,21 +51,22 @@ un minuto y ver cuál sube.
 
 | Canal | Ubicación | MAC |
 |---|---|---|
-| `hab_bebe` | A la altura de la cuna | |
+| `hab_principal` | Habitación principal, a la altura de la cuna (`BABY_ID`) | A4:C1:38:74:5A:BE |
 | `hab_culata_aire` | Pegado al muro poniente | |
-| `sala` | | |
-| `hab_2` | | |
+| `sala` | | A4:C1:38:2C:31:89 |
+| `hab_bebe` | Libre: para cuando el bebé tenga su habitación (entonces `BABY_ID = "hab_bebe"`) | |
 | `fachada` | Cerca del vidrio | |
 | `cielo_falso` | Por el hueco de una lámpara | |
 | `cocina` | Referencia | |
 
 ## 4. Asignar las MAC en el firmware
 
-Mientras no exista la configuración editable por la API (fase 4), las MAC se
-escriben en `device/config.py`, en la tupla `CHANNELS` (tercer campo):
+Las MAC se escriben en `device/config.py`, en la tupla `CHANNELS` (tercer campo), o,
+desde la fase 4, en el dashboard (**Sensores sin asignar → Asignar**, o
+**Configuración**), que las guarda en `/config.json`:
 
 ```python
-("hab_bebe", "Habitación bebé", "ble", "A4:C1:38:F0:2A:ED"),
+("hab_principal", "Habitación principal (cuna)", "ble", "A4:C1:38:74:5A:BE"),
 ```
 
 Desplegar con `python tools/deploy.py` (cerrar Thonny antes). El sensor pasa de

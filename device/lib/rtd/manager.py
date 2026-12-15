@@ -177,7 +177,30 @@ def _print(ch):
         print("[rtd] %s: %s (config 0x%02X)" % (ch.label, ch.health, ch.last_config or 0))
 
 
+async def warmup(ch):
+    """Primera conversión tras arrancar: se DESCARTA y se registra.
+
+    Diagnóstico (2026-12-15): tras algunos reinicios el exterior arrancó ~1–2 °C
+    más alto y luego bajó. Comparar esta línea con la primera lectura real
+    (~100 ms después) dice si es un artefacto de la primera conversión (bias o
+    filtro RC sin asentar desde el reposo del chip) o un valor real.
+    → (raw, temperatura) o None."""
+    try:
+        status, raw, _bits, _cfg = await ch.driver.read()
+    except Exception:  # noqa: BLE001
+        return None
+    if status != max31865.OK:
+        return None
+    t = pt100.temperature(pt100.ohms(raw, config.RTD_REF_OHMS), config.RTD_R0_OHMS)
+    log.info("rtd", "%s: 1.ª conversión descartada: raw=%d T=%s", ch.label, raw,
+             "%.2f °C" % t if t is not None else "--")
+    return raw, t
+
+
 async def task():
+    for ch in samples:
+        if ch.driver is not None:
+            await warmup(ch)
     while True:
         for ch in samples:
             if ch.driver is None:

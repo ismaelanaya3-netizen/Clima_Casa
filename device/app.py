@@ -18,6 +18,7 @@ from ble import scanner
 from ble.sensors import SensorTable
 from core import aggregate, clock, timeutil
 from core.channels import Channels, format_mac
+from core.settings import Settings
 from rtd import manager as rtd
 from storage import record
 from storage.store import Store
@@ -132,6 +133,12 @@ async def main():
     log.info("sys", "watchdog activo: %d s", config.WDT_TIMEOUT_MS // 1000)
 
     channels = Channels(config.CHANNELS)
+    settings = Settings("/config.json", channels, config.THRESHOLDS)
+    applied, err = settings.load()     # antes de precargar: trae MAC y offsets
+    if err:
+        log.error("sys", "/config.json ignorado (%s): se usan los valores de config.py", err)
+    elif applied:
+        log.info("sys", "/config.json aplicado (nombres, MAC, offsets, umbrales)")
     table = SensorTable(config.BLE_MAX_SENSORS)
     try:
         samples = rtd.start()
@@ -144,7 +151,7 @@ async def main():
     store = _open_store(len(ble), len(rtd_chs))
     if store is not None:
         _seed(ble, table, store, len(rtd_chs))
-    api.setup(channels, table, samples, store)
+    api.setup(channels, table, samples, store, settings)
     health.stage("rtd")
 
     if secrets is None or not getattr(secrets, "WIFI_SSID", ""):
@@ -165,7 +172,7 @@ async def main():
         health.risk(None)
     health.stage("ble")
 
-    api.register(server.routes)
+    api.register(server.routes, server.post_routes)
     await server.start()
     health.stage("web")
 

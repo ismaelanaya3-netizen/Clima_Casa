@@ -184,6 +184,32 @@ class Store:
                 break
         return out
 
+    def iter_range(self, frm, to):
+        """Registros (bytes) con frm <= ts <= to, en orden, de a UNO: nunca se
+        carga un archivo completo en RAM (lo usa /api/history por partes)."""
+        d0 = timeutil.yyyymmdd(frm)
+        d1 = timeutil.yyyymmdd(to)
+        for name in self.files():
+            day = int(name[:8])
+            if day < d0 or day > d1:
+                continue
+            n = self._count(name)
+            if n <= 0:
+                continue
+            i = self._first_after(name, n, frm - 1) if day == d0 else 0
+            if i >= n:
+                continue
+            with open(self._path(name), "rb") as f:
+                f.seek(HDR + i * self.rec)
+                while i < n:
+                    r = f.read(self.rec)
+                    if len(r) < self.rec:
+                        break
+                    if record.ts_of(r) > to:
+                        return
+                    yield r
+                    i += 1
+
     def stats(self):
         names = self.files()
         total = 0

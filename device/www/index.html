@@ -3,54 +3,236 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Clima Casa</title>
 <style>
-:root{--bg:#f4f5f7;--card:#fff;--ink:#1d2433;--mute:#6b7385;--ok:#2e9d5b;--warn:#d98e04;--bad:#d64545}
-@media(prefers-color-scheme:dark){:root{--bg:#12151c;--card:#1c212b;--ink:#e8ebf2;--mute:#9aa3b5}}
+:root{color-scheme:light;--bg:#f2f3f5;--card:#fff;--ink:#191919;--mute:#666;--grid:#e7e7e7;--axis:#c2c2c2;--ring:rgba(11,11,11,.1);
+--good:#0aac23;--warn:#fbb315;--serious:#f18a59;--bad:#dc3c3d;--accent:#257de0}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111;--card:#191919;--ink:#efefef;--mute:#9c9c9c;--grid:#303030;--axis:#474747;--ring:rgba(255,255,255,.1);--accent:#338ced}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.35 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 header{padding:14px 16px 4px}h1{font-size:20px;margin:0}#st{color:var(--mute);font-size:13px}
-main{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;padding:12px 16px}
-.c{background:var(--card);border-radius:12px;padding:12px;border-left:5px solid transparent}
-.c.stale{opacity:.55}.n{font-size:13px;color:var(--mute)}.t{font-size:32px;font-weight:600;margin:2px 0}
-.m{font-size:13px;color:var(--mute)}.g{border-left-color:var(--ok)}.a{border-left-color:var(--warn)}.r{border-left-color:var(--bad)}
-section{padding:0 16px 20px;overflow-x:auto}h2{font-size:15px;margin:10px 0 6px}
-table{width:100%;border-collapse:collapse;background:var(--card);border-radius:12px;font-size:13px}
-td,th{padding:6px 8px;text-align:left;white-space:nowrap}th{color:var(--mute);font-weight:500}code{font-size:12px}
+h2{font-size:15px;margin:14px 0 8px}.wrap{padding:0 16px 12px}
+.box{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 0 0 1px var(--ring)}
+#vent{display:flex;gap:10px;align-items:center;margin:10px 16px 0}#vent b{font-size:17px}
+.dot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--mute)}
+#cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;padding:12px 16px}
+.c{border-left:5px solid transparent}.c.stale{opacity:.55}.n{font-size:13px;color:var(--mute)}
+.t{font-size:32px;font-weight:600;margin:2px 0;font-variant-numeric:tabular-nums}.m{font-size:13px;color:var(--mute)}
+.tag{display:inline-flex;gap:5px;align-items:center;font-size:12px;font-weight:600;margin-top:4px}
+.ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
+.seg button,.chip,button.p{font:inherit;font-size:13px;border:1px solid var(--axis);background:var(--card);color:var(--ink);padding:5px 10px;cursor:pointer}
+.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}.seg button+button{border-left:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
+.chip{border-radius:16px;display:inline-flex;gap:6px;align-items:center}.chip[aria-pressed=false]{opacity:.5}
+.chip i{width:14px;height:3px;border-radius:2px;display:inline-block}
+#cv{position:relative;height:300px}#hmsg{color:var(--mute);font-size:13px;min-height:18px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 8px;text-align:left;white-space:nowrap}
+th{color:var(--mute);font-weight:500}tbody tr+tr td{border-top:1px solid var(--grid)}code{font-size:12px}
+.scroll{overflow-x:auto;max-height:360px;overflow-y:auto}
+input,select{font:inherit;font-size:13px;padding:4px 6px;border:1px solid var(--axis);border-radius:6px;background:var(--card);color:var(--ink)}
+input.num{width:70px}input.mac{width:150px}input.name{width:170px}
+summary{cursor:pointer;font-weight:600;padding:4px 0}button.p{border-radius:8px;background:var(--accent);color:#fff;border-color:var(--accent)}
+.th{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 14px;margin:8px 0}
+.th label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
+#cmsg{font-size:13px;margin-left:8px}
 </style></head><body>
 <header><h1>Clima Casa</h1><div id="st">Cargando…</div></header>
+<div id="vent" class="box"><span class="dot" id="vdot"></span><div><b id="vt">¿Ventilar ahora?</b><div class="m" id="vd"></div></div></div>
 <main id="cards"></main>
-<section id="un" hidden><h2>Sensores sin asignar</h2>
-<table><thead><tr><th>MAC</th><th>T</th><th>H</th><th>Bat</th><th>RSSI</th></tr></thead><tbody id="ut"></tbody></table></section>
+
+<section class="wrap"><div class="box">
+  <h2 style="margin-top:0">Historial</h2>
+  <div class="ctl">
+    <span class="seg" id="rng"><button data-v="24h" aria-pressed="true">24 h</button><button data-v="7d" aria-pressed="false">7 días</button></span>
+    <span class="seg" id="var"><button data-v="t" aria-pressed="true">Temperatura</button><button data-v="h" aria-pressed="false">Humedad</button></span>
+  </div>
+  <div class="ctl" id="chips" aria-label="Canales (leyenda)"></div>
+  <div id="hmsg"></div>
+  <div id="cv"><canvas id="ch" role="img" aria-label="Gráfica del historial"></canvas></div>
+  <details id="tv"><summary>Ver tabla</summary><div class="scroll" id="tbl"></div></details>
+</div></section>
+
+<section class="wrap" id="un" hidden><div class="box"><h2 style="margin-top:0">Sensores sin asignar</h2><div class="scroll">
+<table><thead><tr><th>MAC / asignar a</th><th>T</th><th>H</th><th>Bat</th><th>RSSI</th></tr></thead><tbody id="ut"></tbody></table></div></div></section>
+
+<section class="wrap"><details class="box" id="cfg"><summary>Configuración</summary>
+  <p class="m">Los cambios se guardan en la tarjeta (<code>/config.json</code>) y se aplican al instante. Necesitan el token
+  <code>API_TOKEN</code> de <code>secrets.py</code>; este navegador lo recuerda.</p>
+  <label class="m">Token <input type="password" id="tok" autocomplete="off"></label>
+  <h2>Canales</h2><div class="scroll"><table><thead><tr><th>Canal</th><th>Nombre</th><th>MAC</th><th>Offset T (°C)</th><th>Offset H (%)</th></tr></thead><tbody id="ctab"></tbody></table></div>
+  <h2>Umbrales</h2><div class="th" id="thr"></div>
+  <button class="p" id="save">Guardar</button><span id="cmsg"></span>
+</details></section>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js" defer></script>
 <script>
-// Página mínima (M1). El dashboard completo llega en la fase 4.
-const BABY='hab_bebe',T_AMBER=24,T_RED=26;
+// Dashboard (fase 4). La tarjeta solo entrega datos (/api/latest, /api/history,
+// /api/channels); las gráficas se dibujan aquí con Chart.js desde la CDN.
+const $=id=>document.getElementById(id), TZ='America/Bogota';
+// Paleta categórica validada (claro / oscuro), en orden fijo: el color sigue al
+// canal (su posición en config.CHANNELS), nunca al orden de selección.
+const PL=['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4ce2','#ec4647'],
+      PD=['#338ced','#e76624','#00a888','#d28e05','#e24d8b','#0aac23','#9887ef','#eb6263'];
+const dark=matchMedia('(prefers-color-scheme: dark)'), css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const TH_LABEL={baby_amber:'Bebé: ámbar desde (°C)',baby_red:'Bebé: rojo sobre (°C)',vent_margin:'Ventilar: margen (°C)',
+  alert_t_on:'Alerta T: activa en (°C)',alert_t_off:'Alerta T: libera en (°C)',alert_min_s:'Alerta T: tras (s)',
+  alert_cooldown_s:'Entre avisos (s)',stale_alert_s:'Sensor sin datos (s)',bat_low:'Batería baja (%)'};
+let CH=null,ORDER=[],KIND={},NAME={},LAST=null,HIST=null,chart=null,range='24h',vr='t';
+let sel=new Set(JSON.parse(localStorage.ccSel||'null')||[]);
+$('tok').value=localStorage.ccTok||'';
+
 const f=(v,d,u)=>v==null?'—':v.toFixed(d)+u;
 const age=s=>s==null?'sin datos':s<90?'hace '+s+' s':s<5400?'hace '+Math.round(s/60)+' min':'hace '+Math.round(s/3600)+' h';
+const color=id=>{const i=ORDER.indexOf(id);return i>=0&&i<8?(dark.matches?PD:PL)[i]:css('--mute')};
+const fmt=(ts,o)=>new Date(ts*1000).toLocaleString('es-CO',Object.assign({timeZone:TZ},o));
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+function tag(st,txt){const t=el('div','tag'),d=el('span','dot');d.style.background=css('--'+st);t.append(d,txt);return t}
+
+// ------------------------------------------------------------------ en vivo
 function card(c,d){
-  const e=el('div','c');
+  const e=el('div','box c');
   if(!c.ok)e.classList.add('stale');
-  if(c.id===BABY&&c.t!=null)e.classList.add(c.t>T_RED?'r':c.t>=T_AMBER?'a':'g');
   e.append(el('div','n',c.name),el('div','t',f(c.t,1,'°')));
-  if(c.h!=null||c.bat!=null){  // las PT100 no tienen humedad ni batería
-    let m='H '+f(c.h,0,'%');if(c.bat!=null)m+=' · 🔋'+c.bat+'%';
-    e.append(el('div','m',m))}
+  if(c.id===CH.baby&&c.t!=null){
+    const th=CH.thresholds,st=c.t>th.baby_red?['bad','Caliente']:c.t>=th.baby_amber?['warn','Tibio']:['good','Fresco'];
+    e.style.borderLeftColor=css('--'+st[0]);e.append(tag(st[0],st[1]));
+  }
+  if(KIND[c.id]==='ble'){let m='H '+f(c.h,0,'%');if(c.bat!=null)m+=' · 🔋'+c.bat+'%';e.append(el('div','m',m))}
   let m2=age(c.age_s);if(d!=null)m2+=' · Δext '+(d>0?'+':'')+d.toFixed(1)+'°';
   e.append(el('div','m',m2));
   return e;
 }
-async function load(){
-  try{
-    const r=await fetch('/api/latest',{cache:'no-store'});const j=await r.json();
-    const cards=document.getElementById('cards');cards.replaceChildren();
-    for(const c of j.channels)cards.append(card(c,j.delta_ext[c.id]));
-    const ut=document.getElementById('ut');ut.replaceChildren();
-    for(const u of j.unassigned){const tr=el('tr');
-      const td=el('td');td.append(el('code',null,u.mac));tr.append(td);
-      for(const v of[f(u.t,2,'°'),f(u.h,1,'%'),u.bat==null?'—':u.bat+'%',u.rssi+' dBm'])tr.append(el('td',null,v));
-      ut.append(tr)}
-    document.getElementById('un').hidden=!j.unassigned.length;
-    const when=j.ts?new Date(j.ts*1000).toLocaleTimeString('es-CO',{timeZone:'America/Bogota'}):'sin hora (NTP)';
-    document.getElementById('st').textContent='Actualizado '+when;
-  }catch(e){document.getElementById('st').textContent='Sin conexión con el gateway'}
+function vent(j){
+  const ext=j.channels.find(c=>c.id===CH.exterior),set=(st,t,d)=>{$('vdot').style.background=st?css('--'+st):'';$('vt').textContent=t;$('vd').textContent=d};
+  if(!ext||!ext.ok)return set(null,'¿Ventilar ahora? —','Sin dato del exterior.');
+  const ins=j.channels.filter(c=>c.ok&&KIND[c.id]==='ble');
+  if(!ins.length)return set(null,'¿Ventilar ahora? —','Afuera '+f(ext.t,1,'°')+'. Faltan datos de los sensores interiores.');
+  const baby=ins.find(c=>c.id===CH.baby),ref=baby?baby.t:ins.reduce((a,c)=>a+c.t,0)/ins.length,
+        refn=baby?baby.name:'el promedio interior',d=ref-ext.t,m=CH.thresholds.vent_margin;
+  if(d>=m)set('good','Sí, ventilar','Afuera ('+f(ext.t,1,'°')+') está '+d.toFixed(1)+'° más fresco que '+refn+'.');
+  else set('serious','No ventilar',d>0?'Afuera está apenas '+d.toFixed(1)+'° más fresco que '+refn+' (margen '+m+'°).':'Afuera ('+f(ext.t,1,'°')+') está '+(-d).toFixed(1)+'° más caliente que '+refn+'.');
 }
-load();setInterval(load,10000);
+async function loadLatest(){
+  try{
+    const j=await (await fetch('/api/latest',{cache:'no-store'})).json();LAST=j;
+    const cards=$('cards');cards.replaceChildren();
+    for(const c of j.channels)cards.append(card(c,j.delta_ext[c.id]));
+    vent(j);unassigned(j.unassigned);
+    $('st').textContent='Actualizado '+(j.ts?fmt(j.ts,{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'— sin hora (NTP)');
+  }catch(e){$('st').textContent='Sin conexión con el gateway'}
+}
+function unassigned(list){
+  const ut=$('ut');ut.replaceChildren();
+  for(const u of list){const tr=el('tr'),td=el('td');td.append(el('code',null,u.mac),el('br'));
+    const s=el('select'),b=el('button','chip','Asignar');s.style.maxWidth='130px';
+    for(const id of ORDER)if(KIND[id]==='ble'){const o=el('option',null,NAME[id]+(CH.channels[id].mac?' (reemplaza)':''));o.value=id;s.append(o)}
+    b.onclick=()=>post({channels:{[s.value]:{mac:u.mac}}});td.append(s,' ',b);tr.append(td);
+    for(const v of[f(u.t,1,'°'),f(u.h,0,'%'),u.bat==null?'—':u.bat+'%',u.rssi==null?'—':u.rssi])tr.append(el('td',null,v));
+    ut.append(tr)}
+  $('un').hidden=!list.length;
+}
+
+// ------------------------------------------------------------------ historial
+function chips(){
+  const box=$('chips');box.replaceChildren();
+  for(const id of ORDER){
+    if(vr==='h'&&KIND[id]!=='ble')continue;
+    const b=el('button','chip'),i=el('i');i.style.background=color(id);b.append(i,NAME[id]);
+    b.setAttribute('aria-pressed',sel.has(id));
+    b.onclick=()=>{sel.has(id)?sel.delete(id):sel.add(id);localStorage.ccSel=JSON.stringify([...sel]);chips();loadHistory()};
+    box.append(b);
+  }
+}
+const crosshair={id:'xh',afterDraw(c){const a=c.tooltip&&c.tooltip.getActiveElements();if(!a||!a.length)return;
+  const x=a[0].element.x,y=c.chartArea,g=c.ctx;g.save();g.strokeStyle=css('--axis');g.lineWidth=1;g.beginPath();g.moveTo(x,y.top);g.lineTo(x,y.bottom);g.stroke();g.restore()}};
+async function loadHistory(){
+  if(!CH)return;
+  const ids=ORDER.filter(id=>sel.has(id)&&(vr==='t'||KIND[id]==='ble'));
+  if(!ids.length){HIST=null;draw();$('hmsg').textContent='Elige uno o más canales.';return}
+  const now=Math.floor(Date.now()/1000),span=range==='24h'?86400:7*86400,step=range==='24h'?300:1800;
+  $('hmsg').textContent='Cargando…';
+  try{
+    const r=await fetch('/api/history?'+new URLSearchParams({ch:ids.join(','),from:now-span,to:now,step}),{cache:'no-store'});
+    const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
+    HIST=j;$('hmsg').textContent=j.rows.length?'':'Sin registros en este rango.';
+  }catch(e){HIST=null;$('hmsg').textContent='No se pudo cargar el historial: '+e.message}
+  draw();
+}
+function draw(){
+  const tbl=$('tbl');tbl.replaceChildren();
+  if(!window.Chart){$('hmsg').textContent='Sin gráficas: no cargó Chart.js (¿el teléfono tiene internet?). Ver tabla.';}
+  const ds=[];
+  if(HIST){HIST.cols.forEach((c,k)=>{const [id,v]=c.split('.');if(v!==vr)return;const pts=[];let prev=null;
+    for(const r of HIST.rows){if(prev!=null&&r[0]-prev>1.5*HIST.step)pts.push({x:prev+HIST.step,y:null});pts.push({x:r[0],y:r[k+1]});prev=r[0]}
+    ds.push({label:NAME[id]||id,data:pts,borderColor:color(id),backgroundColor:color(id),borderWidth:2,pointRadius:0,pointHoverRadius:4,
+             pointHoverBorderColor:css('--card'),pointHoverBorderWidth:2,spanGaps:false,borderJoinStyle:'round',borderCapStyle:'round'})})}
+  if($('tv').open)table(ds);
+  if(!window.Chart)return;
+  const unit=vr==='t'?'°':'%',now=Date.now()/1000,span=range==='24h'?86400:7*86400;
+  const opt={animation:false,parsing:false,normalized:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+    scales:{x:{type:'linear',min:now-span,max:now,grid:{color:css('--grid')},border:{color:css('--axis')},
+      afterBuildTicks:ax=>{ax.ticks=niceTicks(ax.min,ax.max)},
+      ticks:{color:css('--mute'),maxRotation:0,autoSkip:false,callback:v=>range==='24h'?fmt(v,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):fmt(v,{weekday:'short',day:'numeric'})}},
+      y:{grid:{color:css('--grid')},border:{display:false},ticks:{color:css('--mute'),callback:v=>v+unit}}},
+    plugins:{legend:{display:false},tooltip:{callbacks:{title:it=>fmt(it[0].parsed.x,{weekday:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),
+      label:it=>' '+it.dataset.label+': '+(it.parsed.y==null?'—':it.parsed.y.toFixed(vr==='t'?1:0)+unit)}}}};
+  // título del tooltip con hora de 24 h, igual que el eje
+  if(chart)chart.destroy();
+  chart=new Chart($('ch'),{type:'line',data:{datasets:ds},options:opt,plugins:[crosshair]});
+}
+// Marcas del eje X en horas locales redondas: cada 6 h (24 h) o cada medianoche (7 días).
+function niceTicks(a,b){const off=CH.tz_offset_s,st=range==='24h'?6*3600:86400,out=[];
+  for(let t=Math.ceil((a+off)/st)*st-off;t<=b;t+=st)out.push({value:t});return out}
+function table(ds){
+  const tbl=$('tbl');tbl.replaceChildren();if(!ds.length)return;
+  const t=el('table'),h=el('tr'),b=el('tbody');h.append(el('th',null,'Hora'));for(const d of ds)h.append(el('th',null,d.label));
+  const th=el('thead');th.append(h);t.append(th,b);
+  const n=ds[0].data.length,u=vr==='t'?'°':'%';
+  for(let i=n-1;i>=0;i--){const x=ds[0].data[i].x;if(ds.every(d=>d.data[i].y==null))continue;const tr=el('tr');
+    tr.append(el('td',null,fmt(x,{weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})));
+    for(const d of ds)tr.append(el('td',null,f(d.data[i].y,1,u)));b.append(tr)}
+  tbl.append(t);
+}
+for(const [gid,set] of [['rng',v=>range=v],['var',v=>vr=v]])
+  for(const b of $(gid).querySelectorAll('button'))b.onclick=()=>{for(const x of $(gid).querySelectorAll('button'))x.setAttribute('aria-pressed',x===b);set(b.dataset.v);chips();loadHistory()};
+$('tv').addEventListener('toggle',draw);
+dark.addEventListener('change',()=>{chips();draw()});
+
+// ------------------------------------------------------------------ configuración
+function cfgForm(){
+  const tb=$('ctab');tb.replaceChildren();
+  for(const id of ORDER){const c=CH.channels[id],tr=el('tr');tr.dataset.id=id;
+    const inp=(cls,v,dis)=>{const i=el('input',cls);i.value=v;if(dis){i.disabled=true;i.placeholder='—'}const td=el('td');td.append(i);return td};
+    tr.append(el('td',null,id),inp('name',c.name),inp('mac',c.mac||'',KIND[id]!=='ble'),inp('num',c.t_off),inp('num',KIND[id]==='ble'?c.h_off:'',KIND[id]!=='ble'));
+    tb.append(tr)}
+  const th=$('thr');th.replaceChildren();
+  for(const k in CH.thresholds){const l=el('label',null,TH_LABEL[k]||k),i=el('input','num');i.type='number';i.step='any';i.value=CH.thresholds[k];i.dataset.k=k;l.append(i);th.append(l)}
+}
+async function post(body){
+  const m=$('cmsg');m.textContent='Guardando…';m.style.color='';
+  localStorage.ccTok=$('tok').value;
+  try{
+    const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+$('tok').value},body:JSON.stringify(body)});
+    const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
+    setChannels(j);m.textContent='✓ Guardado';loadLatest();
+  }catch(e){m.textContent='✗ '+e.message;m.style.color=css('--bad');$('cfg').open=true}
+}
+$('save').onclick=()=>{
+  const body={channels:{},thresholds:{}},num=v=>v===''?0:Number(v);
+  for(const tr of $('ctab').children){const [n,mac,t,h]=tr.querySelectorAll('input'),o={name:n.value,t_off:num(t.value)};
+    if(KIND[tr.dataset.id]==='ble'){o.mac=mac.value.trim();o.h_off=num(h.value)}body.channels[tr.dataset.id]=o}
+  for(const i of $('thr').querySelectorAll('input'))body.thresholds[i.dataset.k]=Number(i.value);
+  post(body);
+};
+function setChannels(j){
+  CH=j;ORDER=j.list.map(c=>c.id);KIND={};NAME={};
+  for(const c of j.list){KIND[c.id]=c.kind;NAME[c.id]=j.channels[c.id].name}
+  if(!sel.size)sel=new Set([j.baby,j.exterior,ORDER.find(id=>KIND[id]==='rtd'&&id!==j.exterior)].filter(Boolean));
+  cfgForm();chips();
+}
+async function init(){
+  try{setChannels(await (await fetch('/api/channels',{cache:'no-store'})).json())}
+  catch(e){$('st').textContent='Sin conexión con el gateway';return setTimeout(init,10000)}
+  await loadLatest();
+  window.addEventListener('load',loadHistory);if(document.readyState==='complete')loadHistory();
+  setInterval(loadLatest,10000);setInterval(loadHistory,300000);
+}
+init();
 </script></body></html>

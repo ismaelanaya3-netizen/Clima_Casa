@@ -184,6 +184,35 @@ Rref de las librerías queda **descartada**. La diferencia de ~1,1–1,3 °C ent
 sondas es real (sonda o ubicación): se mide con las dos juntas y se corrige con
 un offset por canal en la calibración, no en el driver.
 
+### PT100 al arrancar
+
+Observado el 2026-12-15: tras algunos reinicios, el exterior arrancó ~1–2 °C más alto
+(~31 °C) y luego bajó. Los datos de ese día no apuntan a un error de inicialización
+de esa sonda en particular:
+
+- a las 12:24 el exterior subió de 28,2 a 31,2 °C **sin reinicio**, y la culata subió a
+  la vez (27,2 → 28,7 °C);
+- tras el reinicio de las 12:26, **las dos** arrancaron algo más altas y bajaron.
+
+Para separar un artefacto de la primera conversión de un valor real, desde la fase 4
+la tarea de las PT100 hace al arrancar **una conversión de calentamiento que se
+descarta** y se registra:
+
+```
+rtd: RTD2 Exterior sombra: 1.ª conversión descartada: raw=8539 T=30.98 °C
+[rtd] RTD2 Exterior sombra: T=30.95 °C  R=112.04 Ω  raw=8538  (ok, hw)
+```
+
+- Si los dos valores son **casi iguales** (±0,05 °C) en varios reinicios, el valor de
+  arranque es real: la sonda de verdad estaba así (sol, aire de la ventana, la mano
+  al revisar el cableado…). Mira cuánto tarda en bajar: a una sonda en aire le toma
+  minutos.
+- Si la **descartada difiere** y la siguiente ya coincide con la tendencia, era la
+  primera conversión: queda filtrada.
+- Si las dos son altas y bajan durante minutos en **cada** reinicio, sin importar la
+  hora, anota los raw y avisa: habría que medir más tiempo de bias (hoy 10 ms) o
+  revisar el filtro RC de entrada de ese canal.
+
 ### Estados (`/api/status` → `rtd[].health`)
 
 | Estado / mensaje | Causa probable | Qué hacer |

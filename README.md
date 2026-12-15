@@ -21,7 +21,7 @@ El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 | M1 | Sistema (WDT, LED, logs, memoria, motivo del reset), WiFi, NTP, escaneo BLE pasivo + parser BTHome + tabla por MAC, servidor asyncio, `/api/latest` v1, `/api/status`, página mínima | ✅ 32 pruebas en CPython · ⏳ validar con sensores |
 | M2 | PT100 / MAX31865: SPI hw modo 1 (con respaldo SoftSPI), one-shot asíncrono, doble lectura, fallas, IEC 60751, T/R/raw por serial; NTP con rotación de servidores | ✅ 46 pruebas (chip simulado) · ⏳ validar en tarjeta |
 | 3 | Agregador de 5 min, almacenamiento en flash (registro de 29 B, 100 días), precarga tras reinicio; **modo envío por reinicio** (esqueleto: prueba TLS a Google y Telegram); motivo del reinicio por RTC; recortes de RAM | ✅ 66 pruebas · ✅ validada en tarjeta (registros, modo envío 3/3 TLS verificado) |
-| 4 | API completa y dashboard | ⏳ |
+| 4 | `/api/history` por partes, `/api/channels`, `POST /api/config` (token) → `/config.json`; dashboard con «¿Ventilar ahora?», gráficas 24 h / 7 días (Chart.js) y configuración; receptor Apps Script y `tools/check_services.py` | ✅ 77 pruebas + MicroPython 1.22.1 (unix) · ⏳ validar en tarjeta |
 | 5 | Envíos reales (Apps Script y Telegram) dentro del modo envío; alertas con histéresis | ⏳ |
 | 6 | Documentación y robustez | ⏳ |
 
@@ -36,17 +36,20 @@ device/                 lo que se copia a la tarjeta (raíz del sistema de archi
   secrets_example.py    plantilla → secrets.py (NO versionado)
   lib/
     system/  log, health (motivo del reinicio + WDT + memoria), rtcstate (memoria RTC), led, wifi, ntp
-    core/    clock (monotónico), timeutil, channels, latest (/api/latest v1), aggregate (5 min)
+    core/    clock (monotónico), timeutil, channels, latest (/api/latest v1), aggregate (5 min),
+             settings (/config.json editable), history (/api/history por partes)
     storage/ record (registro binario de 29 B), store (un archivo por día + cursor de envío)
     sync/    trigger (modo normal: cuándo reiniciar a enviar), runner (MODO ENVÍO)
     ble/     bthome (parser), sensors (tabla por MAC), scanner (gap_scan pasivo)
     web/     server (HTTP asyncio), api (rutas JSON)
     rtd/     pt100 (IEC 60751), max31865 (driver), manager (tarea); legacy/ = referencia, no se sube
     alerts/  (fase 5)
-  www/index.html        página mínima (se sube comprimida en gzip)
+  www/index.html        dashboard (se sube comprimido en gzip; Chart.js viene de la CDN)
 tests/                  pruebas unittest en CPython (lógica pura)
 tools/deploy.py         despliegue por mpremote
-docs/                   flasheo pvvx, troubleshooting
+tools/check_services.py prueba desde el PC el Apps Script y el bot de Telegram
+apps_script/Code.gs     receptor en Google Sheets (Web App)
+docs/                   flasheo pvvx, troubleshooting, calibración, envío real
 ```
 
 Regla: ningún archivo de más de ~400 líneas; ningún GPIO fuera de `config.py`.
@@ -128,46 +131,16 @@ MicroPython 1.22 no entiende.
 
 | Método | Ruta | Descripción |
 |---|---|---|
-| GET | `/` | Página mínima: tarjetas por canal, refresco cada 10 s, sensores sin asignar |
+| GET | `/` | Dashboard (ver abajo) |
 | GET | `/api/latest` | Último valor por canal. Formato v1 estable (lo usa el Roku) |
+| GET | `/api/history?ch=<id,id>&from=<epoch>&to=<epoch>&step=<s>` | Serie de 5 min (o promediada a `step`), máx. 7 días por consulta, por partes |
+| GET | `/api/channels` | Canales (nombre, MAC, offsets), umbrales y parámetros |
+| POST | `/api/config` | Cambia nombres, MAC, offsets y umbrales. Requiere token. Responde como `/api/channels` |
 | GET | `/api/status` | Diagnóstico: motivo del reinicio, memoria (gc y ESP-IDF, actual y mínimo), WiFi, hora, BLE, sensores, RTD, HTTP, almacenamiento, último modo envío, últimos eventos |
 
-Ejemplo de `/api/latest`:
-
-```json
-{
-  "v": 1, "ts": 1765684800, "uptime_s": 3600,
-  "channels": [
-    {"id": "hab_bebe", "name": "Habitación bebé", "t": 27.84, "h": 61.2,
-     "bat": 92, "rssi": -71, "age_s": 45, "ok": true},
-    {"id": "rtd_exterior", "name": "Exterior sombra", "t": 24.1, "h": null,
-     "bat": null, "rssi": null, "age_s": 12, "ok": true}
-  ],
-  "delta_ext": {"hab_bebe": 3.74},
-  "unassigned": [{"mac": "A4:C1:38:12:34:56", "t": 25.31, "h": 57.9, "bat": 100,
-                  "rssi": -62, "age_s": 3}]
-}
-```
-
-- `ts`: epoch Unix UTC (MicroPython cuenta desde 2000; se convierte), o `null`
-  mientras no haya hora por NTP.
-- Cada canal trae siempre las 8 claves; un dato que falta va como `null`, nunca como 0.
-- `ok`: hay temperatura y tiene menos de 15 min.
-- `delta_ext`: canal menos exterior, solo para canales `ok` y si el exterior está `ok`.
-- `unassigned`: sensores BTHome cuya MAC no está en ningún canal (ver
-  [docs/FLASHEO_PVVX.md](docs/FLASHEO_PVVX.md)).
-- Compatibilidad: se pueden **agregar** campos. Quitar o renombrar un campo obliga a subir `v`.
-
-`/api/status` → `mem`: `gc_free` / `gc_min_free` (montón de Python, actual y
-mínimo desde el arranque), `idf_free`, `idf_largest` (bloque contiguo mayor: el que
-importa para TLS), `idf_min_free`, y `stages` con la memoria tras cada etapa del arranque.
-
-`/api/status` → `reset`: `hw` (causa de hardware) y `app` (motivo según la RTC, ver
-[TROUBLESHOOTING → Motivo del reinicio](docs/TROUBLESHOOTING.md#motivo-del-reinicio)),
-`unexpected` = el reinicio anterior fue anómalo.
-`storage`: días, registros, primer día, `last_ts`, `free_kb`, `cursor` (último
-registro enviado) y `pending` (registros por enviar). `sync`: configuración y
-`last` = resultado completo del último modo envío (`/sync_last.json`).
+Formatos, parámetros, validación de `POST /api/config` y el dashboard: [docs/API.md](docs/API.md).
+Calibración (offsets): [docs/CALIBRACION.md](docs/CALIBRACION.md). Pasar del modo prueba al
+envío real (Apps Script y Telegram): [docs/ENVIO_REAL.md](docs/ENVIO_REAL.md).
 
 ## Precauciones de hardware
 
@@ -365,56 +338,10 @@ y volver a desplegar. Mientras tanto se puede poner `SYNC_TLS_VERIFY = False`
 - Cola de envío: `/data/cursor` = ts del último registro enviado; pendientes = todo
   lo posterior. Si un envío falla, nada se pierde.
 
-## Validación en la tarjeta (M0 + M1)
+## Validación en la tarjeta
 
-1. Cerrar Thonny. `python tools/deploy.py`. Debe terminar con `✓ la app arranca…`.
-2. `python tools/deploy.py logs`: motivo del reset, `watchdog activo: 90 s`, las
-   líneas `mem: tras …`, `conectando a "IA-KJ " (6 caracteres)`, `conectado: IP …`
-   y `hora sincronizada`. Copiar la memoria a la tabla de arriba.
-3. LED: parpadeo lento sin WiFi → doble destello esperando NTP → destello cada 3 s.
-4. Cada minuto: línea `estado` y `BLE: N anuncios, N BTHome, N nuevos…`, más una
-   línea por sensor (MAC, canal, T, H, batería, RSSI).
-5. `http://<ip>/`: los sensores aparecen en "Sensores sin asignar". Asignar las MAC
-   en `device/config.py` → `CHANNELS` según [docs/FLASHEO_PVVX.md](docs/FLASHEO_PVVX.md)
-   y volver a desplegar.
-6. `http://<ip>/api/latest` y `http://<ip>/api/status` responden JSON.
-7. Modo seguro: `python tools/deploy.py safe` → la consola dice `MODO SEGURO`;
-   esperar 2 minutos: no debe haber reinicio por WDT. `python tools/deploy.py run`.
-8. Recuperación con BOOT: mantener BOOT, pulsar EN → `MODO SEGURO (botón BOOT presionado)`.
-
-## Validación en la tarjeta (M2)
-
-1. `python tools/deploy.py` y `python tools/deploy.py logs`.
-2. Al arrancar: `RTD1 Superficie culata: SPI hw 400 kHz (SCK 14 MOSI 13 MISO 12 CS 2)`
-   y lo mismo para RTD2. Si dice `sin respuesta por SPI hw` y luego `SPI soft`, el
-   respaldo funcionó: anotarlo (los flancos lentos no le sirven al periférico hw).
-3. Cada 30 s: `[rtd] RTD1 Superficie culata: T=27.50 °C  R=110.70 Ω  raw=8436  (ok, hw)`.
-   Comparar con la referencia y, sobre todo, el **raw** (ver TROUBLESHOOTING → Rref).
-4. `http://<ip>/`: "Superficie culata" y "Exterior sombra" muestran T (sin humedad).
-   `/api/latest` trae su `t`; `delta_ext` aparece con el exterior `ok`.
-5. `/api/status` → `rtd[]`: `health: "ok"`, `spi_errors` en 0, `bus` (`hw` o `soft`).
-6. NTP: el log dice `hora sincronizada con <servidor>`; `/api/status` → `time.ntp_host`.
-
-## Validación en la tarjeta (fase 3)
-
-1. `python tools/deploy.py` (borra de la tarjeta `tlsprobe`, `reset`, `wdt` y `mem`;
-   sube `config.mpy` y `certs/`). En los logs: `reinicio: hw=hard app=deploy`.
-2. `python tools/deploy.py memprofile`: comparar el total con el anterior (`led`,
-   `health`, `config`).
-3. A los 5 min: `/api/status` → `storage.records` ≥ 1, `last_ts` múltiplo de 300.
-   Cada 5 min sube en 1.
-4. Reinicio con datos: pulsar EN o `deploy.py run` → en `http://<ip>/` los
-   sensores BLE (cuando existan) muestran el último valor y no "sin datos". En el
-   serial: `N sensores BLE precargados…` y `RSSI None … (precargado)`.
-5. Modo envío: `python tools/deploy.py sync`. En el serial `[sync] modo envío
-   (manual)`, `WiFi en … ms | idf …, bloque …`, `pendientes: N registros` y una línea
-   por host con `OK` o `FALLÓ`, memoria antes del handshake y el mínimo después.
-   Luego reinicia solo y el modo normal informa `app=sync_ok` y el resumen. Pegar
-   esas líneas: deciden si `SYNC_TLS_VERIFY = True` cabe en memoria.
-6. `/api/status` → `sync.last` con el detalle; `reset.app` = `sync_ok`.
-7. Si todo va bien, `SYNC_ENABLED = True` y desplegar: un modo envío cada hora
-   (tras el registro de las :55).
-8. Confirmar las raíces con `openssl s_client` (sección Certificados).
+Los pasos de cada fase (M0+M1, M2, fase 3 y fase 4) están en
+[docs/VALIDACION.md](docs/VALIDACION.md).
 
 ## Pendientes
 
@@ -425,7 +352,8 @@ y volver a desplegar. Mientras tanto se puede poner `SYNC_TLS_VERIFY = False`
 - [ ] Confirmar si GPIO34 lee el selector RS232/RS485.
 - [ ] Nombre final del proyecto.
 - [ ] MAC de cada LYWSD03MMC después del flasheo (en `device/config.py`).
-- [ ] Bot de Telegram (token y chat_id) y Google Sheet de destino.
+- [ ] Bot de Telegram (token y chat_id) y Google Sheet de destino: pasos en
+      [docs/ENVIO_REAL.md](docs/ENVIO_REAL.md).
 - [ ] Cuotas vigentes de Apps Script (fase 5).
 - [x] Cadenas TLS de Google y Telegram: verificadas en la tarjeta el 2026-12-15 con
       `SYNC_TLS_VERIFY = True` (repetir con `openssl s_client` si algún día fallan).

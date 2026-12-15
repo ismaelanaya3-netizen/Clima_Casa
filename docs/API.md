@@ -1,0 +1,99 @@
+# API y dashboard
+
+Rutas en [README → API](../README.md#api). Aquí, el detalle.
+
+Ejemplo de `/api/latest`:
+
+```json
+{
+  "v": 1, "ts": 1765684800, "uptime_s": 3600,
+  "channels": [
+    {"id": "hab_principal", "name": "Habitación principal (cuna)", "t": 27.84, "h": 61.2,
+     "bat": 92, "rssi": -71, "age_s": 45, "ok": true},
+    {"id": "rtd_exterior", "name": "Exterior sombra", "t": 24.1, "h": null,
+     "bat": null, "rssi": null, "age_s": 12, "ok": true}
+  ],
+  "delta_ext": {"hab_principal": 3.74},
+  "unassigned": [{"mac": "A4:C1:38:12:34:56", "t": 25.31, "h": 57.9, "bat": 100,
+                  "rssi": -62, "age_s": 3}]
+}
+```
+
+- `ts`: epoch Unix UTC (MicroPython cuenta desde 2000; se convierte), o `null`
+  mientras no haya hora por NTP.
+- Cada canal trae siempre las 8 claves; un dato que falta va como `null`, nunca como 0.
+- `ok`: hay temperatura y tiene menos de 15 min.
+- `delta_ext`: canal menos exterior, solo para canales `ok` y si el exterior está `ok`.
+- `unassigned`: sensores BTHome cuya MAC no está en ningún canal (ver
+  [docs/FLASHEO_PVVX.md](FLASHEO_PVVX.md)).
+- Compatibilidad: se pueden **agregar** campos. Quitar o renombrar un campo obliga a subir `v`.
+
+**`/api/history`** — todos los parámetros son opcionales:
+
+- `ch`: ids separados por coma (por defecto, todos, en el orden de `config.CHANNELS`).
+- `to`: por defecto ahora (o el último registro si no hay hora); `from`: por defecto
+  `to − 24 h`. Un rango de más de 7 días se **recorta** y la respuesta trae el `from` real.
+- `step`: 300 por defecto; se redondea hacia arriba a un múltiplo de 300 (máx. 86400) y
+  cada fila es el promedio de los registros de ese intervalo (alineado a UTC).
+
+```json
+{"v":1,"from":1765598400,"to":1765684800,"step":300,"tz_offset_s":-18000,
+ "cols":["hab_principal.t","hab_principal.h","rtd_exterior.t"],
+ "rows":[[1765598400,27.84,61.5,24.1],[1765598700,27.81,61.5,null]]}
+```
+
+- `ts` de cada fila = inicio del intervalo (epoch UTC). Solo hay filas donde hay
+  registros: un hueco en el tiempo = gateway apagado o sin hora. `null` = sin dato.
+- Los valores llevan la calibración vigente **cuando se guardaron** (cambiar un offset
+  no reescribe el historial).
+- Se lee de la flash **un registro a la vez** y se envía por partes: 7 días a paso de
+  5 min (2016 filas) no ocupan más RAM que 24 h. El dashboard usa 300 s para 24 h y
+  1800 s para 7 días (336 filas).
+
+**`POST /api/config`** — cabecera `Authorization: Bearer <API_TOKEN>` (o `X-Token`),
+cuerpo JSON de hasta 2 KB, cambios parciales:
+
+```json
+{"channels": {"hab_principal": {"name": "Habitación principal (cuna)", "mac": "A4:C1:38:12:34:56",
+                           "t_off": -0.3, "h_off": 1.5},
+              "rtd_exterior": {"t_off": 0.1}},
+ "thresholds": {"baby_amber": 24, "baby_red": 26}}
+```
+
+- Se valida **todo antes de aplicar nada**: un campo malo → 400 con el motivo y no
+  cambia nada. Límites: nombre 1–32 caracteres, offset T ±10 °C, offset H ±20 %, MAC
+  única (no puede estar en dos canales), `baby_red > baby_amber`, `alert_t_off <
+  alert_t_on`. `"mac": ""` desasigna.
+- Sin `API_TOKEN` en `secrets.py` (o con el de la plantilla) la edición está
+  deshabilitada (403). Token equivocado → 401.
+- Se guarda en `/config.json` (archivo temporal + renombrar) y se aplica al
+  instante. **`/config.json` manda sobre `config.py`** al arrancar: para volver a los
+  valores de `config.py`, borrar `/config.json` de la tarjeta.
+- Los canales (id, tipo, orden) no se cambian por la API: definen el formato del registro.
+
+### Dashboard
+
+- Recuadro **«¿Ventilar ahora?»**: compara el exterior con el canal `BABY_ID` (o,
+  sin ella, el promedio de los sensores BLE con dato). «Sí» si afuera está al menos
+  `vent_margin` (0,5 °C) más fresco.
+- Tarjetas por canal: T, H, batería, antigüedad, Δ con el exterior. La del canal
+  `BABY_ID` (hoy `hab_principal`, la cuna)
+  lleva color y texto (Fresco < 24 °C ≤ Tibio ≤ 26 °C < Caliente, editables).
+- Historial 24 h / 7 días, temperatura o humedad, canales a elección (los botones
+  son la leyenda; el color sigue al canal). Cursor con valores al pasar el dedo, y
+  «Ver tabla» con los mismos datos. Chart.js 4.4.1 se carga desde la CDN de
+  jsDelivr: sin internet en el teléfono quedan las tarjetas y la tabla.
+- Sensores sin asignar: «Asignar» guarda la MAC en el canal elegido (con token).
+- Configuración: nombres, MAC, offsets y umbrales; el token se guarda en el navegador.
+
+`/api/status` → `mem`: `gc_free` / `gc_min_free` (montón de Python, actual y
+mínimo desde el arranque), `idf_free`, `idf_largest` (bloque contiguo mayor: el que
+importa para TLS), `idf_min_free`, y `stages` con la memoria tras cada etapa del arranque.
+
+`/api/status` → `reset`: `hw` (causa de hardware) y `app` (motivo según la RTC, ver
+[TROUBLESHOOTING → Motivo del reinicio](TROUBLESHOOTING.md#motivo-del-reinicio)),
+`unexpected` = el reinicio anterior fue anómalo.
+`storage`: días, registros, primer día, `last_ts`, `free_kb`, `cursor` (último
+registro enviado) y `pending` (registros por enviar). `sync`: configuración y
+`last` = resultado completo del último modo envío (`/sync_last.json`).
+

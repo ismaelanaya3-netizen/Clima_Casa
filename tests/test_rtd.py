@@ -157,6 +157,16 @@ class ManagerTest(unittest.TestCase):
         self.assertTrue(ch.valid)
         self.assertEqual(ch.fails_in_row, 0)
 
+    def test_warmup_discards_without_touching_state(self):
+        chip, ch = self._ch(110.70)
+        raw, t = run(manager.warmup(ch))
+        self.assertEqual(raw, chip.raw)
+        self.assertAlmostEqual(t, 27.50, delta=0.05)
+        self.assertEqual((ch.reads, ch.valid, ch.health), (0, False, "not_started"))
+        self.assertFalse(chip.bias_log[-1])            # bias apagado al terminar
+        chip.dead = True
+        self.assertIsNone(run(manager.warmup(ch)))
+
     def test_open_probe_out_of_range(self):
         _chip, ch = self._ch(429.0)
         run(manager.read_channel(ch, lambda: 1))

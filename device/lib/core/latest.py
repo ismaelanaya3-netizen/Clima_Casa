@@ -8,10 +8,10 @@
 #   "ts": 1765684800,            # epoch Unix UTC; null si aún no hay hora
 #   "uptime_s": 1234,
 #   "channels": [                # siempre las 8 claves; dato faltante = null
-#     {"id": "hab_bebe", "name": "Habitación bebé", "t": 27.84, "h": 61.2,
+#     {"id": "hab_principal", "name": "Habitación principal (cuna)", "t": 27.84, "h": 61.2,
 #      "bat": 92, "rssi": -71, "age_s": 45, "ok": true}, …
 #   ],
-#   "delta_ext": {"hab_bebe": 3.74},   # canal − exterior, solo canales ok
+#   "delta_ext": {"hab_principal": 3.74},   # canal − exterior, solo canales ok
 #   "unassigned": [{"mac": "A4:C1:38:12:34:56", "t": 25.31, "h": 57.9,
 #                   "bat": 100, "rssi": -62, "age_s": 3}]
 # }
