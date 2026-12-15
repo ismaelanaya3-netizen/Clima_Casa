@@ -47,18 +47,18 @@ RTD_MAX_VALID_C = 125.0
 # Ver docs/FLASHEO_PVVX.md para obtener cada MAC.
 # ---------------------------------------------------------------------------
 CHANNELS = (
-    ("hab_bebe",        "Habitación bebé",             "ble", ""),
-    ("hab_culata_aire", "Habitación (junto a culata)", "ble", ""),
-    ("sala",            "Sala",                        "ble", ""),
-    ("hab_2",           "Habitación 2",                "ble", ""),
-    ("fachada",         "Junto a fachada frente",      "ble", ""),
-    ("cielo_falso",     "Sobre cielo falso",           "ble", ""),
-    ("cocina",          "Cocina / pasillo",            "ble", ""),
-    ("rtd_culata",      "Superficie culata",           "rtd", 0),
-    ("rtd_exterior",    "Exterior sombra",             "rtd", 1),
+    ("hab_principal",   "Habitación principal (cuna)",  "ble", "A4:C1:38:74:5A:BE"),
+    ("hab_culata_aire", "Habitación (junto a culata)",  "ble", ""),
+    ("sala",            "Sala",                         "ble", "A4:C1:38:2C:31:89"),
+    ("hab_bebe",        "Habitación bebé",              "ble", ""),
+    ("fachada",         "Junto a fachada frente",       "ble", ""),
+    ("cielo_falso",     "Sobre cielo falso",            "ble", ""),
+    ("cocina",          "Cocina / pasillo",             "ble", ""),
+    ("rtd_culata",      "Superficie culata",            "rtd", 0),
+    ("rtd_exterior",    "Exterior sombra",              "rtd", 1),
 )
-EXTERIOR_ID = "rtd_exterior"   # referencia para delta_ext y "¿Ventilar ahora?"
-BABY_ID = "hab_bebe"
+EXTERIOR_ID = "rtd_exterior"
+BABY_ID = "hab_principal"   # donde está la cuna hoy
 SENSOR_STALE_S = 15 * 60       # sin datos más tiempo → "ok": false
 
 # ---------------------------------------------------------------------------
@@ -124,7 +124,7 @@ STORE_MIN_FREE_KB = 64      # por debajo se borran los días más viejos
 # apagar/encender BLE cuelga la tarjeta. Cada envío es un reinicio: RTC sync=1
 # + machine.reset() → main.py corre sync/runner.py → machine.reset() a normal.
 # Ver README "Envío por reinicio".
-SYNC_ENABLED = False        # False: solo se envía con tools/deploy.py sync
+SYNC_ENABLED = True        # False: solo se envía con tools/deploy.py sync
 SYNC_EVERY_S = 3600         # tras guardar el registro que cierra la hora
 SYNC_MAX_S = 60             # tope TOTAL del modo envío (WDT que no se alimenta)
 SYNC_WIFI_TIMEOUT_S = 15
