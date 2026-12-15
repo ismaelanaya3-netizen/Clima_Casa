@@ -1,0 +1,20 @@
+# Particiones para ESP32-WROOM-32D de 4 MB, CON OTA.
+#
+# app0/app1: 0x160000 = 1.375 MiB cada una (1.441.792 B).
+# LittleFS:  0x120000 = 1.125 MiB = 288 bloques de 4 KiB.
+# coredump:  64 KiB, para diagnosticar reinicios inesperados.
+#
+# La partición de datos se llama "spiffs" a propósito: es el nombre que
+# LittleFS.begin() busca por defecto y el subtipo que usa "pio run -t uploadfs".
+# El contenido es LittleFS (board_build.filesystem = littlefs).
+#
+# Si el binario no cabe en 1.375 MiB, ver README → "Particiones" (plan B:
+# app 0x170000 y LittleFS 0x100000).
+#
+# Name,     Type, SubType,  Offset,   Size
+nvs,        data, nvs,      0x9000,   0x5000
+otadata,    data, ota,      0xE000,   0x2000
+app0,       app,  ota_0,    0x10000,  0x160000
+app1,       app,  ota_1,    0x170000, 0x160000
+spiffs,     data, spiffs,   0x2D0000, 0x120000
+coredump,   data, coredump, 0x3F0000, 0x10000

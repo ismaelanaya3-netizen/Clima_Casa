@@ -1,0 +1,21 @@
+# Secretos: nunca al repositorio
+firmware/include/secrets.h
+
+# PlatformIO
+firmware/.pio/
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# Pruebas nativas con g++ (Unity descargado y binarios)
+firmware/test/.build/
+firmware/test/.unity/
+
+# Archivos web comprimidos (se generan desde data/)
+firmware/data/**/*.gz
+
+# Editor / SO
+.vscode/
+!.vscode/extensions.json
+.DS_Store
+*.swp
