@@ -72,5 +72,29 @@ class TestTable(unittest.TestCase):
         self.assertIsNotNone(self.t.get(mac(200)))
 
 
+class TestJumpBle(unittest.TestCase):
+    def test_spike_not_applied_then_confirmed(self):
+        from ble.bthome import Reading
+        from core.latest import RtdSample  # noqa: F401
+        t = SensorTable(4, jump_c100=300, jump_confirm=3)
+        mac = b"\xa4\xc1\x38\x00\x00\x09"
+
+        def rd(pid, temp):
+            r = Reading()
+            r.packet_id = pid
+            r.temp_c100 = temp
+            r.hum_p100 = 6000
+            return r
+        t.update(mac, -60, rd(1, 2500), 0)
+        t.update(mac, -60, rd(2, 1500), 10000)        # −10 °C: sospechoso
+        s = t.get(mac)
+        self.assertEqual((s.temp_c100, s.suspect, s.jumps), (2500, True, 1))
+        t.update(mac, -60, rd(3, 2490), 20000)        # vuelve
+        self.assertEqual((s.temp_c100, s.suspect), (2490, False))
+        for k, pid in enumerate((4, 5, 6)):            # nivel nuevo sostenido
+            t.update(mac, -60, rd(pid, 1800 - k), 30000 + k * 10000)
+        self.assertEqual((s.temp_c100, s.suspect, s.jumps), (1798, False, 3))
+
+
 if __name__ == "__main__":
     unittest.main()

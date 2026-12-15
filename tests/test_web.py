@@ -9,6 +9,7 @@ import asyncio  # noqa: E402
 
 import config  # noqa: E402
 from web import server  # noqa: E402
+from web import watchdog  # noqa: E402
 
 
 class FakeWriter:
@@ -89,20 +90,56 @@ class TestOneAtATime(unittest.TestCase):
         self.assertEqual((st["active"], st["busy"]), (0, 0))
         self.assertGreaterEqual(st["rejected"], 2)
 
-    def test_full_segments_and_idf_floor_wait(self):
-        frees = iter([3000, 3500, 9000] + [9000] * 200)    # 1.er trozo: bajo el piso
+    def _with_free(self, values, path="/api/big"):
+        it = iter(values)
         saved = server._idf_free
-        server._idf_free = lambda: next(frees)
-        w0, ms0 = server.idf_waits, server.idf_wait_ms
+        server._idf_free = lambda: next(it)
         try:
-            w = asyncio.run(_get("/api/big"))
+            return asyncio.run(_get(path))
         finally:
             server._idf_free = saved
-        body = w.writes[1:]                                 # sin la cabecera
+
+    def test_memory_gate_waits_then_sends_small_chunks(self):
+        hi, lo = 50000, 5000
+        w0, ms0 = server.idf_waits, server.idf_wait_ms
+        # inicio, antes/después de la cabecera, 1.er trozo espera 2 vueltas, luego todo bien
+        w = self._with_free([hi, hi, hi, lo, lo, hi] + [hi] * 400)
+        body = w.writes[1:]
         self.assertTrue(all(n == config.HTTP_CHUNK for n in body[:-1]))
         self.assertEqual(sum(body), 7000)
         self.assertEqual((server.idf_waits - w0, server.idf_wait_ms - ms0), (1, 40))
-        self.assertEqual(server.stats()["idf_min_last"], 3000)
+        self.assertGreaterEqual(server.stats()["idf_min_last"], hi)
+
+    def test_memory_never_returns_aborts(self):
+        saved = config.HTTP_IDF_WAIT_MS
+        config.HTTP_IDF_WAIT_MS = 60
+        a0 = server.aborted
+        try:
+            w = self._with_free([50000, 50000, 50000] + [3000] * 50)
+        finally:
+            config.HTTP_IDF_WAIT_MS = saved
+        self.assertEqual(server.aborted - a0, 1)
+        self.assertEqual(len(w.writes), 1)            # solo la cabecera
+        self.assertTrue(w.closed)
+        self.assertEqual((server.busy, server.active), (0, 0))
+
+    def test_no_memory_at_start_503(self):
+        m0 = server.mem_busy
+        w = self._with_free([3000], "/api/small")
+        self.assertTrue(w.out.startswith(b"HTTP/1.0 503"))
+        self.assertEqual(server.mem_busy - m0, 1)
+
+    def test_response_deadline(self):
+        saved = (config.HTTP_RESPONSE_MAX_S, config.HTTP_IDF_WAIT_MS)
+        config.HTTP_RESPONSE_MAX_S, config.HTTP_IDF_WAIT_MS = 0.1, 100000
+        a0 = server.aborted
+        try:
+            w = self._with_free([50000, 50000, 50000] + [3000] * 1000)
+        finally:
+            config.HTTP_RESPONSE_MAX_S, config.HTTP_IDF_WAIT_MS = saved
+        self.assertEqual(server.aborted - a0, 1)
+        self.assertTrue(w.closed)
+        self.assertEqual(server.busy, 0)
 
     def test_too_many_open_sockets_closed_without_reply(self):
         server.active = config.HTTP_MAX_OPEN
@@ -111,6 +148,56 @@ class TestOneAtATime(unittest.TestCase):
         finally:
             server.active = 0
         self.assertEqual((bytes(w.out), w.closed), (b"", True))
+
+
+
+class _Reset(Exception):
+    pass
+
+
+class TestWatchdog(unittest.TestCase):
+    def test_cancels_long_response_then_restarts_then_resets_board(self):
+        calls = []
+        saved = (watchdog.WD_EVERY_S, watchdog.restart_server, watchdog.health.restart,
+                 config.HTTP_STALL_S)
+        watchdog.WD_EVERY_S = 0.01
+        config.HTTP_STALL_S = 0
+
+        async def fake_restart():
+            calls.append("server")
+
+        def fake_reset(why, **kw):
+            calls.append(why)
+            raise _Reset()                             # machine.reset() no vuelve
+        watchdog.restart_server, watchdog.health.restart = fake_restart, fake_reset
+
+        async def go():
+            # 1) respuesta trabada más de HTTP_BUSY_MAX_S → cancelada
+            stuck = asyncio.ensure_future(asyncio.sleep(10))
+            server.busy, server._task = 1, stuck
+            server._busy_ms = server._now() - (config.HTTP_BUSY_MAX_S + 1) * 1000
+            wd = asyncio.ensure_future(watchdog.run())
+            await asyncio.sleep(0.05)
+            self.assertTrue(stuck.cancelled())
+            server.busy, server._task = 0, None
+            # 2) clientes rechazados sin servir nada → reinicia el servidor y luego la tarjeta
+            server._waiting_mark = server.rejected
+            server.rejected += 3
+            while "server" not in calls:
+                await asyncio.sleep(0.01)
+            server.rejected += 2                       # tras reiniciar, siguen rechazados
+            try:
+                await asyncio.wait_for(wd, 1)
+            except _Reset:
+                pass
+        try:
+            c0 = server.wd_cancels
+            asyncio.run(go())
+            self.assertEqual(server.wd_cancels - c0, 1)
+        finally:
+            (watchdog.WD_EVERY_S, watchdog.restart_server, watchdog.health.restart,
+             config.HTTP_STALL_S) = saved
+        self.assertEqual(calls[:2], ["server", "web_hung"])
 
 
 if __name__ == "__main__":

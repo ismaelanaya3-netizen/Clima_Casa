@@ -25,6 +25,7 @@ from storage.store import Store
 from sync import trigger
 from system import health, led, log, ntp, rtcstate, wifi
 from web import api, server
+from web import watchdog as web_watchdog
 
 try:
     import secrets
@@ -177,7 +178,9 @@ async def main():
         log.error("sys", "/config.json ignorado (%s): se usan los valores de config.py", err)
     elif applied:
         log.info("sys", "/config.json aplicado (nombres, MAC, offsets, umbrales)")
-    table = SensorTable(config.BLE_MAX_SENSORS)
+    table = SensorTable(config.BLE_MAX_SENSORS,
+                        int(round(getattr(config, "JUMP_C", {}).get("ble", 0) * 100)),
+                        getattr(config, "JUMP_CONFIRM", 3))
     try:
         samples = rtd.start()
         asyncio.create_task(rtd.task())
@@ -220,6 +223,7 @@ async def main():
 
     api.register(server.routes, server.post_routes)
     await server.start()
+    asyncio.create_task(web_watchdog.run())    # watchdog lógico del servidor web
     health.stage("web")
 
     if store is not None:

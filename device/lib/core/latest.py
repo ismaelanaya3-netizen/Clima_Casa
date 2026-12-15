@@ -27,6 +27,7 @@ class RtdSample:
         self.valid = valid
         self.temp_c100 = temp_c100
         self.last_ms = last_ms
+        self.suspect = False    # la última lectura fue un salto brusco (core/jump.py)
 
 
 def _t(c100):
@@ -63,6 +64,11 @@ def _channel(c, table, rtd, now_ms, stale_s):
             o["t"] = _t(r.temp_c100 + c.t_offset_c100)
             o["age_s"] = (now_ms - r.last_ms) // 1000
     o["ok"] = o["t"] is not None and o["age_s"] is not None and o["age_s"] <= stale_s
+    src = (table.get(c.mac) if c.mac is not None else None) if c.kind == "ble" else (
+        rtd[c.rtd_index] if rtd is not None and c.rtd_index is not None
+        and c.rtd_index < len(rtd) else None)
+    if src is not None and getattr(src, "suspect", False):
+        o["suspect"] = True     # campo agregado (v1 estable): solo aparece si es True
     return o
 
 

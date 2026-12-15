@@ -88,7 +88,9 @@ $('tok').value=localStorage.ccTok||'';
 let QUEUE=Promise.resolve();
 function api(url,opt){
   const run=async()=>{for(let i=0;;i++){
-    const r=await fetch(url,Object.assign({cache:'no-store'},opt));
+    let r;
+    try{r=await fetch(url,Object.assign({cache:'no-store'},opt))}
+    catch(e){if(i>=2)throw e;await new Promise(ok=>setTimeout(ok,2000));continue}   // respuesta cortada
     if(r.status!==503||i>=4)return r;
     await new Promise(ok=>setTimeout(ok,1000*(Number(r.headers.get('Retry-After'))||1)*(1+i/2)))}};
   const p=QUEUE.then(run,run);QUEUE=p.catch(()=>{});return p;

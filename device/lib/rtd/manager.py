@@ -12,6 +12,7 @@ import asyncio
 
 import config
 from core import clock
+from core.jump import check as jump_check
 from core.latest import RtdSample
 from rtd import max31865, pt100
 from system import log
@@ -38,6 +39,11 @@ class RtdChannel(RtdSample):
         self.faults = 0
         self.out_of_range = 0
         self.fails_in_row = 0
+        self.jump_cand = None      # salto brusco: nivel candidato y lecturas seguidas
+        self.jump_n = 0
+        self.jumps = 0             # lecturas rechazadas por salto
+        j = getattr(config, "JUMP_C", {})
+        self.jump_max = int(round((j.get(cid) or j.get("rtd") or 0) * 100))
 
     def as_dict(self, now_ms):
         return {"id": self.id, "bus": self.bus, "health": self.health, "valid": self.valid,
@@ -48,7 +54,8 @@ class RtdChannel(RtdSample):
                 "fault": self.fault_bits, "fault_text": max31865.fault_text(self.fault_bits),
                 "reads": self.reads, "ok_reads": self.ok_reads,
                 "spi_errors": self.spi_errors, "faults": self.faults,
-                "out_of_range": self.out_of_range}
+                "out_of_range": self.out_of_range, "jumps": self.jumps,
+                "suspect": self.suspect}
 
 
 samples = []
@@ -100,8 +107,26 @@ async def read_channel(ch, now_ms_fn=None, ref_ohms=None, r0=None):
         hint = "sonda abierta" if ch.ohms > 0.9 * ref else ("sonda en corto" if ch.ohms < 20 else "")
         _set_health(ch, "out_of_range", "R=%.2f Ω %s" % (ch.ohms, hint))
         return
+    c100 = int(round(t * 100))
+    prev = ch.temp_c100 if ch.valid else None
+    acc, ch.jump_cand, n = jump_check(prev, ch.last_ms, ch.jump_cand, ch.jump_n, c100, now,
+                                      ch.jump_max, getattr(config, "JUMP_CONFIRM", 3))
+    if not acc:
+        ch.jump_n = n
+        ch.jumps += 1
+        ch.suspect = True          # se conserva el último valor aceptado; no se guarda
+        log.warn("rtd", "%s: salto %.2f → %.2f °C en una lectura (R=%.2f Ω, raw=%d): "
+                 "sospechoso, no se guarda (%d/%d)", ch.label, prev / 100, t, ch.ohms, raw,
+                 n, getattr(config, "JUMP_CONFIRM", 3))
+        _set_health(ch, "jump")
+        return
+    if prev is not None and ch.jump_max and abs(c100 - prev) > ch.jump_max:
+        log.warn("rtd", "%s: nuevo nivel %.2f °C confirmado tras el salto (era %.2f)",
+                 ch.label, t, prev / 100)
+    ch.jump_n = 0
+    ch.suspect = False
     ch.valid = True
-    ch.temp_c100 = int(round(t * 100))
+    ch.temp_c100 = c100
     ch.last_ms = now
     ch.ok_reads += 1
     ch.fails_in_row = 0

@@ -10,14 +10,22 @@
 #     · se responde UNA petición a la vez (config.HTTP_MAX_CONN); si llega otra
 #       mientras tanto recibe 503 + Retry-After (el dashboard reintenta; una
 #       página recibe un HTML que se recarga solo);
-#     · se envía en trozos de config.HTTP_CHUNK = 1440 B, EXACTAMENTE un segmento
-#       TCP (MSS de lwIP en ESP-IDF). Con trozos menores, Nagle (activo en lwIP;
-#       TCP_NODELAY no se puede poner desde MicroPython 1.22.1) retiene cada
-#       segmento chico hasta el ACK, el navegador demora el ACK (ACK retardado,
-#       40–200 ms) y lo que se sigue escribiendo se acumula en ESP-IDF;
-#     · tras cada trozo se mide el ESP-IDF libre y, si está por debajo de
-#       config.HTTP_IDF_FLOOR, se espera (hasta config.HTTP_IDF_WAIT_MS) a que
-#       los ACK lo devuelvan antes de mandar el siguiente;
+#     · FRENO POR MEMORIA: un trozo (config.HTTP_CHUNK) solo se escribe si el
+#       ESP-IDF libre alcanza HTTP_IDF_FLOOR + 2 × trozo (el dato en lwIP más su
+#       copia en el búfer de WiFi). Si no, se espera a que los ACK devuelvan
+#       memoria; si en HTTP_IDF_WAIT_MS no vuelve (cliente que desapareció), se
+#       ABORTA la respuesta sin escribir más. Así lwIP nunca se llena: ni drain()
+#       espera sin fin ni el cierre del socket se queda sin memoria para el FIN.
+#       Si al empezar no hay memoria, 503 (el dashboard reintenta).
+#     · PLAZOS: petición en HTTP_TIMEOUT_S; respuesta completa en
+#       HTTP_RESPONSE_MAX_S (asyncio.wait_for: al vencer se corta y se cierra).
+#     · CIERRE: lwip_close() BLOQUEA el intérprete hasta que lwIP encola el FIN.
+#       Mientras dura se deja risk=web:close en la RTC: si el WDT reinicia ahí,
+#       /api/status → reset.app dice "wdt@web:close".
+#     · WATCHDOG LÓGICO (web/watchdog.py): respuesta en curso > HTTP_BUSY_MAX_S → se
+#       cancela; clientes rechazados y nada servido en HTTP_STALL_S → se
+#       reinicia el servidor; si sigue igual otro HTTP_STALL_S → reinicio
+#       controlado de la tarjeta (why=web_hung).
 #     · sockets abiertos a la vez (incluye los que aún no mandan la petición,
 #       p. ej. las preconexiones del navegador): config.HTTP_MAX_OPEN; uno más se
 #       cierra sin respuesta. La petición se lee con tiempo límite
@@ -39,7 +47,8 @@ import gc
 import os
 
 import config
-from system import log
+from system import health, log
+from web.query import Request, parse_query, unquote  # noqa: F401 (las usan api y pruebas)
 
 try:
     import esp32
@@ -69,6 +78,16 @@ idf_min_resp = None     # ESP-IDF libre mínimo medido durante respuestas
 idf_min_last = None     # … durante la última respuesta
 idf_waits = 0           # trozos que esperaron a que ESP-IDF se recuperara
 idf_wait_ms = 0         # tiempo total de esas esperas
+aborted = 0             # respuestas cortadas (sin memoria o fuera de plazo)
+mem_busy = 0            # 503 por falta de memoria al empezar
+wd_cancels = 0          # respuestas canceladas por el watchdog lógico
+restarts = 0            # reinicios del servidor por el watchdog lógico
+_srv = None
+_gen = 0                # sube en cada reinicio del servidor: las tareas viejas no tocan contadores
+_task = None            # tarea que está respondiendo
+_busy_ms = 0            # desde cuándo
+_last_served_ms = 0
+_waiting_mark = 0       # rechazos acumulados al último servido
 _buf = bytearray(_CHUNK)
 _BUSY_HTML = ('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2">'
               "<p>Clima Casa: ocupado, reintentando…</p>")
@@ -83,63 +102,39 @@ def _idf_free():
     return free
 
 
+class Abort(Exception):
+    """Respuesta cortada a propósito (sin memoria de ESP-IDF)."""
+
+
+def _need(n):
+    return config.HTTP_IDF_FLOOR + 2 * n
+
+
 async def _put(writer, data):
-    """Escribe un trozo, espera a que lwIP lo tome y deja pasar HTTP_PACE_MS
-    para que el cliente confirme antes del siguiente (búferes de ESP-IDF)."""
+    """Escribe un trozo SOLO si ESP-IDF tiene memoria de sobra (ver arriba)."""
     global idf_min_resp, idf_min_last, idf_waits, idf_wait_ms
-    writer.write(data)
-    await writer.drain()
+    need = _need(len(data))
     f = _idf_free()
-    if f is None:
-        f = 1 << 30             # CPython (pruebas)
-    if idf_min_last is None or f < idf_min_last:
-        idf_min_last = f
-    if idf_min_resp is None or f < idf_min_resp:
-        idf_min_resp = f
     waited = 0
-    while f < config.HTTP_IDF_FLOOR and waited < config.HTTP_IDF_WAIT_MS:
+    while f is not None and f < need:
+        if waited >= config.HTTP_IDF_WAIT_MS:
+            raise Abort("ESP-IDF libre %d < %d tras %d ms" % (f, need, waited))
         await asyncio.sleep(0.02)
         waited += 20
-        f = _idf_free() or 0
+        f = _idf_free()
     if waited:
         idf_waits += 1
         idf_wait_ms += waited
+    writer.write(data)
+    await writer.drain()
+    f = _idf_free()
+    if f is not None:
+        if idf_min_last is None or f < idf_min_last:
+            idf_min_last = f
+        if idf_min_resp is None or f < idf_min_resp:
+            idf_min_resp = f
     if config.HTTP_PACE_MS:
         await asyncio.sleep(config.HTTP_PACE_MS / 1000)
-
-
-class Request:
-    def __init__(self, method, path, query, headers=None):
-        self.method = method
-        self.path = path
-        self.query = query
-        self.headers = headers or {}
-        self.body = None
-
-
-def unquote(s):
-    """Decodifica %XX y '+' (lo que manda URLSearchParams del navegador)."""
-    if "%" not in s and "+" not in s:
-        return s
-    s = s.replace("+", " ")
-    parts = s.split("%")
-    out = bytearray(parts[0].encode())
-    for p in parts[1:]:
-        try:
-            out.append(int(p[:2], 16))
-            out.extend(p[2:].encode())
-        except ValueError:
-            out.extend(b"%" + p.encode())
-    return bytes(out).decode()
-
-
-def parse_query(q):
-    out = {}
-    for part in q.split("&"):
-        if part:
-            k, _, v = part.partition("=")
-            out[unquote(k)] = unquote(v)
-    return out
 
 
 def _exists(path):
@@ -189,14 +184,17 @@ async def _send_stream(writer, status, ctype, parts, extra, head_only):
             close()
 
 
-async def send(writer, status, ctype, body, extra=None, head_only=False):
+async def send(writer, status, ctype, body, extra=None, head_only=False, gate=True):
     if not isinstance(body, (str, bytes, bytearray)):
         await _send_stream(writer, status, ctype, body, extra, head_only)
         return
     if isinstance(body, str):
         body = body.encode()
     h = _head(status, ctype, len(body), extra)
-    if head_only or not body:
+    if not gate:                          # respuestas mínimas (503): sin freno por memoria
+        writer.write(h + body if not head_only else h)
+        await writer.drain()
+    elif head_only or not body:
         await _put(writer, h)
     elif len(h) + len(body) <= _CHUNK:
         await _put(writer, h + body)          # un solo segmento TCP
@@ -274,17 +272,42 @@ async def _busy(writer, req):
     rejected += 1
     extra = [("Retry-After", "1"), ("Cache-Control", "no-store")]
     if req.path.startswith("/api/"):
-        await send(writer, 503, "application/json", '{"error":"ocupado"}', extra)
+        await send(writer, 503, "application/json", '{"error":"ocupado"}', extra, gate=False)
     else:
-        await send(writer, 503, "text/html; charset=utf-8", _BUSY_HTML, extra)
+        await send(writer, 503, "text/html; charset=utf-8", _BUSY_HTML, extra, gate=False)
+
+
+async def _respond(writer, req):
+    head_only = req.method == "HEAD"
+    if req.method == "POST":
+        handler = post_routes.get(req.path)
+        if handler is None:
+            await send(writer, 405, "application/json", '{"error":"metodo"}')
+            return
+        if isinstance(req.body, int):
+            await send(writer, 413, "application/json", '{"error":"cuerpo_grande"}')
+            return
+    elif req.method not in ("GET", "HEAD"):
+        await send(writer, 405, "application/json", '{"error":"metodo"}')
+        return
+    else:
+        handler = routes.get(req.path)
+    if handler is not None:
+        gc.collect()
+        status, ctype, body, extra = handler(req)
+        await send(writer, status, ctype, body, extra, head_only)
+    elif not await _static(writer, req.path, head_only):
+        await send(writer, 404, "application/json", '{"error":"not_found"}', None, head_only)
 
 
 async def _handle(reader, writer):
-    global active, busy, served, errors, refused, idf_min_last
+    global active, busy, served, errors, refused, idf_min_last, aborted, mem_busy
+    global _task, _busy_ms, _last_served_ms, _waiting_mark
     if active >= config.HTTP_MAX_OPEN:
         refused += 1                 # ni siquiera se lee: cerrar libera lo antes posible
         await _close(writer)
         return
+    gen = _gen
     active += 1
     mine = False
     try:
@@ -294,32 +317,29 @@ async def _handle(reader, writer):
         if busy >= config.HTTP_MAX_CONN:
             await _busy(writer, req)
             return
+        f = _idf_free()
+        if f is not None and f < _need(_CHUNK):
+            mem_busy += 1
+            await _busy(writer, req)
+            return
         busy += 1
         mine = True
+        _task = asyncio.current_task()
+        _busy_ms = _now()
         idf_min_last = None
-        head_only = req.method == "HEAD"
-        if req.method == "POST":
-            handler = post_routes.get(req.path)
-            if handler is None:
-                await send(writer, 405, "application/json", '{"error":"metodo"}')
-                return
-            if isinstance(req.body, int):
-                await send(writer, 413, "application/json", '{"error":"cuerpo_grande"}')
-                return
-        elif req.method not in ("GET", "HEAD"):
-            await send(writer, 405, "application/json", '{"error":"metodo"}')
-            return
-        else:
-            handler = routes.get(req.path)
-        if handler is not None:
-            gc.collect()
-            status, ctype, body, extra = handler(req)
-            await send(writer, status, ctype, body, extra, head_only)
-        elif not await _static(writer, req.path, head_only):
-            await send(writer, 404, "application/json", '{"error":"not_found"}', None, head_only)
+        await asyncio.wait_for(_respond(writer, req), config.HTTP_RESPONSE_MAX_S)
         served += 1
+        _last_served_ms = _now()
+        _waiting_mark = rejected + refused
+    except Abort as e:
+        aborted += 1
+        log.warn("web", "respuesta cortada: %s", e)
     except asyncio.TimeoutError:
-        pass
+        if mine:
+            aborted += 1
+            log.warn("web", "respuesta cortada: más de %d s", config.HTTP_RESPONSE_MAX_S)
+    except asyncio.CancelledError:
+        pass                         # watchdog lógico
     except OSError:
         pass  # cliente cerró la conexión
     except Exception as e:  # noqa: BLE001 — un error en una ruta no tumba el servidor
@@ -330,28 +350,48 @@ async def _handle(reader, writer):
         except Exception:  # noqa: BLE001
             pass
     finally:
-        if mine:
-            busy -= 1
-        active -= 1
+        if gen == _gen:
+            if mine:
+                busy -= 1
+                _task = None
+            active -= 1
         await _close(writer)
         gc.collect()
 
 
 async def _close(writer):
+    health.risk("web:close")         # si lwip_close() no vuelve, el WDT lo dirá
     try:
         writer.close()
         await writer.wait_closed()
     except Exception:  # noqa: BLE001
         pass
+    health.risk(None)
+
+
+def _now():
+    import time
+
+    return time.ticks_ms() if hasattr(time, "ticks_ms") else int(time.time() * 1000)
+
+
+def _age(t0):
+    import time
+
+    return time.ticks_diff(_now(), t0) if hasattr(time, "ticks_diff") else _now() - t0
 
 
 async def start():
-    srv = await asyncio.start_server(_handle, "0.0.0.0", config.HTTP_PORT, backlog=2)
+    global _srv, _last_served_ms
+    _srv = await asyncio.start_server(_handle, "0.0.0.0", config.HTTP_PORT, backlog=2)
+    _last_served_ms = _now()
     log.info("web", "servidor HTTP en puerto %d", config.HTTP_PORT)
-    return srv
+    return _srv
 
 
 def stats():
     return {"served": served, "rejected": rejected, "refused": refused, "errors": errors,
             "active": active, "busy": busy, "idf_min_resp": idf_min_resp,
-            "idf_min_last": idf_min_last, "idf_waits": idf_waits, "idf_wait_ms": idf_wait_ms}
+            "idf_min_last": idf_min_last, "idf_waits": idf_waits, "idf_wait_ms": idf_wait_ms,
+            "aborted": aborted, "mem_busy": mem_busy, "wd_cancels": wd_cancels,
+            "restarts": restarts}

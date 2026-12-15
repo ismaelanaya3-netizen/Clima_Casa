@@ -129,6 +129,25 @@ por exceso de sockets), `errors`, `active` (sockets abiertos), `busy` (respuesta
 en curso), `idf_min_resp` (ESP-IDF libre mínimo medido tras cada trozo enviado,
 desde el arranque), `idf_min_last` (durante la última respuesta), `idf_waits` y
 `idf_wait_ms` (trozos que esperaron por el piso de ESP-IDF y tiempo total).
+Desde 0.5.5: `aborted` (respuestas cortadas: sin memoria tras `HTTP_IDF_WAIT_MS`
+o más de `HTTP_RESPONSE_MAX_S`), `mem_busy` (503 porque ESP-IDF ya estaba bajo el
+piso al llegar la petición), `wd_cancels` y `restarts` (acciones del watchdog
+lógico del servidor, `web/watchdog.py`).
+
+Configuración HTTP (`config.py`): `HTTP_CHUNK` 512 B; un trozo solo se escribe si
+ESP-IDF libre ≥ `HTTP_IDF_FLOOR` (6144) + 2×trozo, si no espera hasta
+`HTTP_IDF_WAIT_MS` (2 s) y corta. `HTTP_TIMEOUT_S` (3 s) en lecturas,
+`HTTP_RESPONSE_MAX_S` (20 s) por respuesta, `HTTP_BUSY_MAX_S` (30 s) y
+`HTTP_STALL_S` (120 s) para el watchdog: ocupado >30 s → cancela la respuesta;
+>60 s → reinicia el servidor; 2 min sin servir con clientes esperando → reinicia el
+servidor y, si se repite sin servir nada, `machine.reset()` con `why=web_hung`.
+
+`/api/latest` (campo nuevo, compatible v1): un canal lleva `"suspect": true` cuando
+la última lectura de temperatura fue un salto brusco rechazado (más de `JUMP_C`
+°C — 3 — respecto de la anterior). El valor mostrado es el último aceptado y el
+salto no se guarda en el historial; si `JUMP_CONFIRM` (3) lecturas seguidas
+coinciden con el nuevo nivel, se acepta. `/api/status` → `rtd[]` y `/api/sensors`
+añaden `jumps` (saltos rechazados desde el arranque).
 
 `/api/status` → `ble_min`: capturas por minuto de los últimos `BLE_PERMIN_KEEP`
 (10) minutos (ver [TROUBLESHOOTING → BLE](TROUBLESHOOTING.md#ble)): `rows[]` con

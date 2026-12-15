@@ -160,6 +160,7 @@ def _sensors(now_ms):
             "adverts": s.adverts,
             "bat": s.battery,
             "voltage_mv": s.voltage_mv,
+            "jumps": s.jumps,
         })
     return out
 

@@ -5,6 +5,10 @@
 # mismo packet id; un duplicado solo refresca RSSI y hora de recepción, no
 # cuenta como paquete nuevo. pvvx puede alternar paquetes (T/H/batería y
 # voltaje): se actualiza solo lo que trae cada uno.
+#
+# Salto brusco (core/jump.py): una T que se aleja más de jump_c100 de la última
+# aceptada no reemplaza el valor; el sensor queda "suspect" hasta confirmar.
+from core.jump import check as jump_check
 
 
 class SensorState:
@@ -21,11 +25,17 @@ class SensorState:
         self.adverts = 0         # anuncios (con duplicados)
         self.last_pid = None
         self.seeded = False      # valor precargado del último registro (sin RSSI)
+        self.suspect = False     # la última T fue un salto brusco (no se usó)
+        self.jumps = 0           # temperaturas rechazadas por salto
+        self.jump_cand = None
+        self.jump_n = 0
 
 
 class SensorTable:
-    def __init__(self, capacity):
+    def __init__(self, capacity, jump_c100=0, jump_confirm=3):
         self.capacity = capacity
+        self.jump_c100 = jump_c100
+        self.jump_confirm = jump_confirm
         self._items = {}  # mac (bytes) → SensorState
 
     def __len__(self):
@@ -83,7 +93,17 @@ class SensorTable:
         s.packets += 1
 
         if reading.temp_c100 is not None:
-            s.temp_c100 = reading.temp_c100
+            acc, s.jump_cand, n = jump_check(s.temp_c100, s.last_value_ms, s.jump_cand, s.jump_n,
+                                             reading.temp_c100, now_ms, self.jump_c100,
+                                             self.jump_confirm)
+            if acc:
+                s.temp_c100 = reading.temp_c100
+                s.jump_n = 0
+                s.suspect = False
+            else:
+                s.jump_n = n
+                s.jumps += 1
+                s.suspect = True
         if reading.hum_p100 is not None:
             s.hum_p100 = reading.hum_p100
         if reading.battery is not None:

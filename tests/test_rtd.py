@@ -157,6 +157,19 @@ class ManagerTest(unittest.TestCase):
         self.assertTrue(ch.valid)
         self.assertEqual(ch.fails_in_row, 0)
 
+    def test_jump_spike_kept_out_then_level_confirmed(self):
+        chip, ch = self._ch(pt100.ohms_for(22.3) if hasattr(pt100, "ohms_for") else 108.67)
+        run(manager.read_channel(ch, lambda: 0))
+        base = ch.temp_c100
+        chip.raw = pt100.raw_for(105.57, 430.0)          # ≈ 14,3 °C: −8 °C en 30 s
+        run(manager.read_channel(ch, lambda: 30000))
+        self.assertEqual((ch.temp_c100, ch.suspect, ch.health, ch.jumps), (base, True, "jump", 1))
+        self.assertEqual(ch.last_ms, 0)                  # el valor aceptado no se refresca
+        run(manager.read_channel(ch, lambda: 60000))
+        run(manager.read_channel(ch, lambda: 90000))     # 3.ª lectura seguida: nivel real
+        self.assertEqual((ch.suspect, ch.health, ch.jumps), (False, "ok", 2))
+        self.assertAlmostEqual(ch.temp_c100 / 100, 14.3, delta=0.1)
+
     def test_warmup_discards_without_touching_state(self):
         chip, ch = self._ch(110.70)
         raw, t = run(manager.warmup(ch))

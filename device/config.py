@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.5.4-mpy"
+FW_VERSION = "0.5.5-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -35,6 +35,12 @@ RTD_R0_OHMS = 100.0       # PT100
 RTD_WIRES = 3             # jumpers en "3" y "2/3 wire" cerrado
 RTD_FILTER_50HZ = False   # red de Colombia: 60 Hz
 RTD_READ_EVERY_S = 30
+# Salto brusco: una lectura que se aleja más de esto (°C) de la última aceptada
+# se marca sospechosa y NO se guarda; si el nuevo nivel se repite JUMP_CONFIRM
+# lecturas seguidas (~90 s) se acepta (cambio real). 0 = sin detección.
+# Clave = tipo ("ble"/"rtd") o id de canal PT100 (gana el id). Ver core/jump.py.
+JUMP_C = {"ble": 3.0, "rtd": 3.0}
+JUMP_CONFIRM = 3
 RTD_MIN_VALID_C = -40.0
 RTD_MAX_VALID_C = 125.0
 
@@ -130,10 +136,14 @@ HTTP_PORT = 80
 HTTP_MAX_CONN = 1         # respuestas a la vez; otra petición recibe 503 (memoria ESP-IDF)
 HTTP_MAX_OPEN = 2         # sockets abiertos (incl. preconexiones del navegador); más → se cierran
 HTTP_TIMEOUT_S = 3        # para recibir la petición completa
-HTTP_CHUNK = 1440         # bytes por escritura = 1 segmento TCP (MSS de lwIP); ver web/server.py
-HTTP_PACE_MS = 10         # pausa mínima entre trozos
-HTTP_IDF_FLOOR = 5120     # ESP-IDF libre: por debajo, esperar los ACK antes del siguiente trozo…
-HTTP_IDF_WAIT_MS = 1000   # …hasta este tiempo por trozo (luego se sigue igual)
+HTTP_CHUNK = 512          # bytes por escritura (ver el freno por memoria en web/server.py)
+HTTP_PACE_MS = 0          # pausa extra entre trozos (el freno por memoria ya regula)
+HTTP_IDF_FLOOR = 6144     # ESP-IDF libre que una respuesta nunca debe perforar: un trozo
+                          # se escribe solo si hay FLOOR + 2 × CHUNK libres…
+HTTP_IDF_WAIT_MS = 2000   # …si no vuelve en este tiempo, la respuesta se corta
+HTTP_RESPONSE_MAX_S = 20  # respuesta completa; más → se corta y se cierra
+HTTP_BUSY_MAX_S = 30      # watchdog lógico: respuesta en curso más tiempo → se cancela
+HTTP_STALL_S = 120        # clientes rechazados y nada servido → reiniciar servidor (2.ª vez: tarjeta)
 
 # ---------------------------------------------------------------------------
 # Robustez

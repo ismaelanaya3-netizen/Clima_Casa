@@ -32,7 +32,7 @@ def sample(ble, rtd_chs, table, rtd, now_ms, fresh_ms):
         t = h = None
         # un valor precargado tras reiniciar (seeded) no vuelve a promediarse
         if s is not None and not s.seeded and now_ms - s.last_value_ms <= fresh_ms:
-            if s.temp_c100 is not None:
+            if s.temp_c100 is not None and not s.suspect:    # salto brusco: no se guarda
                 t = s.temp_c100 + c.t_offset_c100
             if s.hum_p100 is not None:
                 h = _clamp_h(s.hum_p100 + c.h_offset_p100)
@@ -42,7 +42,7 @@ def sample(ble, rtd_chs, table, rtd, now_ms, fresh_ms):
         t = None
         if rtd is not None and c.rtd_index is not None and c.rtd_index < len(rtd):
             r = rtd[c.rtd_index]
-            if r.valid and now_ms - r.last_ms <= fresh_ms:
+            if r.valid and not getattr(r, "suspect", False) and now_ms - r.last_ms <= fresh_ms:
                 t = r.temp_c100 + c.t_offset_c100
         t_rtd.append(t)
     return t_ble, h_ble, t_rtd

@@ -37,6 +37,8 @@ El arranque informa `reinicio: hw=<hardware> app=<motivo>` (también en
 | `crash` / `sync_crash` | excepción en la app / en el modo envío (ver `deploy.py lasterror`) | **sí** |
 | `hard@<op>` | cuelgue (Guru Meditation) durante `<op>`: `ble_init`, `sync`, `sync:wifi`, `sync:ntp`, `sync:flash`, `sync:tls:<host>` | **sí** |
 | `wdt@<op>` | el WDT cortó `<op>`. En el modo envío = se excedió `SYNC_MAX_S` (60 s); los datos siguen en la cola | **sí** |
+| `web_hung` | el servidor web no sirvió nada en 2 min con clientes esperando, ni tras reiniciarlo | **sí** |
+| `wdt@web:close` | el WDT cortó el cierre de un socket (lwIP sin memoria de ESP-IDF; ver abajo) | **sí** |
 | `hard?` | reinicio por hardware sin marca: cuelgue fuera de una operación marcada | **sí** |
 | `wdt` | el WDT del modo normal (90 s) venció: el lazo se trabó | **sí** |
 | `none` con `hw=pwron` | encendido, pulsador EN **o autoreset por USB** (ver abajo) | — |
@@ -344,3 +346,29 @@ dashboard cerrado. Llenado = plano después de ~20 min; fuga = sigue subiendo.
 | `app=wdt@sync:…` | Se pasó de `SYNC_MAX_S`. La operación de la marca es la que se colgó. Los datos siguen pendientes |
 | `sync_err` con `WiFi sin conexión` | El WiFi no conectó en `SYNC_WIFI_TIMEOUT_S` (15 s) |
 | Nunca corre cada hora | `SYNC_ENABLED = False` (por defecto), sin hora válida (no se guardan registros) o WiFi caído en el momento del registro de las :55 |
+
+## Servidor web colgado / WDT con ambos núcleos en IDLE (0.5.2)
+
+Síntoma: la web deja de responder, ~13 min después el WDT reinicia
+(`reset hw=wdt app=wdt`, backtrace con CPU0/CPU1 en IDLE). Ambos núcleos ociosos
+significa que el hilo de MicroPython estaba bloqueado esperando a ESP-IDF/lwIP.
+En MicroPython 1.22.1 `drain()` no tiene timeout (un cliente que no confirma lo
+deja esperando para siempre) y `close()` bloquea hasta que lwIP puede encolar el
+FIN, cosa que no ocurre con ESP-IDF agotado (`idf_min_resp` 1760 B). No hay
+`SO_LINGER` ni `SO_SNDBUF` en esta versión.
+
+Medidas desde 0.5.5: piso de memoria antes de cada trozo (ver API.md, `http`),
+`wait_for` en lecturas y en toda la respuesta, marca `risk=web:close` durante el
+cierre (si el WDT lo corta se verá `wdt@web:close`) y watchdog lógico
+(`web_hung`). Si `aborted` o `mem_busy` suben mucho, ESP-IDF base está por debajo
+de ~7,2 KB: hay que recortar memoria, no bajar el piso.
+
+## Saltos de temperatura (`suspect`, `jumps`)
+
+Una lectura que difiere más de `JUMP_C` (3 °C) de la anterior aceptada se marca
+sospechosa: no se guarda, el log dice `salto X → Y °C … sospechoso, no se guarda
+(n/3)` con R y raw (PT100) y la tarjeta conserva el último valor. Tres lecturas
+seguidas en el nuevo nivel lo confirman (`nuevo nivel … confirmado`); tras 5 min sin
+lecturas válidas la referencia se reinicia. Saltos frecuentes en una PT100 →
+revisar cableado/conector (R fuera de lo esperado); en un BLE → sensor junto a una
+fuente de calor o corriente de aire.
