@@ -137,7 +137,7 @@ MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rt
         "system.health", "core.channels", "core.latest", "ble.bthome", "ble.sensors",
         "storage.record", "storage.store", "core.aggregate", "core.settings", "core.history", "system.led", "system.wifi",
         "system.ntp", "sync.trigger", "rtd.pt100", "rtd.max31865", "rtd.manager",
-        "web.jsonstream", "ble.scanner", "web.server", "web.api", "app", "sync.runner")
+        "web.jsonstream", "ble.capture", "ble.scanner", "web.server", "web.api", "app", "sync.runner")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))

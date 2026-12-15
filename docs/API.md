@@ -56,14 +56,17 @@ cuerpo JSON de hasta 2 KB, cambios parciales:
 ```json
 {"channels": {"hab_principal": {"name": "Habitación principal (cuna)", "mac": "A4:C1:38:12:34:56",
                            "t_off": -0.3, "h_off": 1.5},
-              "rtd_exterior": {"t_off": 0.1}},
+              "rtd_exterior": {"t_off": 0.1, "t_min": 5, "t_max": 45}},
  "thresholds": {"baby_amber": 24, "baby_red": 26}}
 ```
 
 - Se valida **todo antes de aplicar nada**: un campo malo → 400 con el motivo y no
   cambia nada. Límites: nombre 1–32 caracteres, offset T ±10 °C, offset H ±20 %, MAC
   única (no puede estar en dos canales), `baby_red > baby_amber`, `alert_t_off <
-  alert_t_on`. `"mac": ""` desasigna.
+  alert_t_on`. `"mac": ""` desasigna. Rango plausible `t_min`/`t_max` (°C): dentro
+  del rango del sensor (BLE 0 a 60, PT100 −40 a 125; `/api/channels` →
+  `sensor_range`) y `t_max − t_min ≥ 1`. Por defecto sale de `config.PLAUSIBLE_C`:
+  interiores (BLE) 10 a 45, exterior 5 a 45, culata 5 a 70.
 - Sin `API_TOKEN` en `secrets.py` (o con el de la plantilla) la edición está
   deshabilitada (403). Token equivocado → 401.
 - Se guarda en `/config.json` (archivo temporal + renombrar) y se aplica al
@@ -85,18 +88,46 @@ cuerpo JSON de hasta 2 KB, cambios parciales:
 - Historial 24 h / 7 días, temperatura o humedad, canales a elección (los botones
   son la leyenda; el color sigue al canal). Por defecto: `BABY_ID`, los BLE con MAC
   y el exterior (la elección se recuerda en el navegador).
-- Valores fuera del rango físico creíble **no se grafican** (quedan como corte) ni
-  cuentan para la escala Y; un aviso sobre la gráfica dice cuántos intervalos se
-  ocultaron y de qué canal. Rangos: BLE 0 a 60 °C, PT100 −5 a 95 °C, humedad 0 a
-  100 %. Los datos guardados no cambian: `/api/history` los entrega tal cual. Cursor con valores al pasar el dedo, y
+- Valores fuera del **rango plausible del canal** (`t_min`/`t_max`, editable en
+  Configuración, siempre dentro del rango del sensor; humedad 0 a 100 %) **no se
+  grafican** (quedan como corte) ni cuentan para la escala Y; un aviso sobre la
+  gráfica dice cuántos intervalos se ocultaron y de qué canal. La tarjeta de ese
+  canal dice «Fuera de rango», no muestra Δext, y «¿Ventilar?» no lo usa. Los datos
+  guardados no cambian: `/api/history` los entrega tal cual. Cursor con valores al pasar el dedo, y
   «Ver tabla» con los mismos datos. Chart.js 4.4.1 se carga desde la CDN de
   jsDelivr: sin internet en el teléfono quedan las tarjetas y la tabla.
 - Sensores sin asignar: «Asignar» guarda la MAC en el canal elegido (con token).
-- Configuración: nombres, MAC, offsets y umbrales; el token se guarda en el navegador.
+- Configuración: nombres, MAC, offsets, rango plausible y umbrales; el token se
+  guarda en el navegador.
+- Peticiones **en fila** (nunca dos a la vez) y, ante 503, espera `Retry-After` y
+  reintenta (hasta 4 veces). `/api/latest` cada 15 s, historial cada 5 min; nada
+  mientras la pestaña está en segundo plano (al volver se actualiza).
+
+**Conexiones** (memoria de ESP-IDF, ver `web/server.py`): se responde **una
+petición a la vez** (`HTTP_MAX_CONN` = 1); otra que llegue mientras tanto recibe
+`503` con `Retry-After: 1` (una página recibe un HTML que se recarga solo). Hasta
+`HTTP_MAX_OPEN` (3) sockets abiertos contando las preconexiones del navegador; uno
+más se cierra sin respuesta. Las respuestas salen en trozos de `HTTP_CHUNK` (1 KB)
+con `HTTP_PACE_MS` (15 ms) entre trozos, para que lwIP no retenga la respuesta
+entera en memoria de ESP-IDF. **Clientes propios (Roku, scripts): reintentar ante
+503** y no abrir conexiones en paralelo.
 
 `/api/status` → `mem`: `gc_free` / `gc_min_free` (montón de Python, actual y
 mínimo desde el arranque), `idf_free`, `idf_largest` (bloque contiguo mayor: el que
 importa para TLS), `idf_min_free`, y `stages` con la memoria tras cada etapa del arranque.
+⚠ `idf_min_free` es la **suma de los mínimos de cada región desde el arranque**
+(ocurridos en momentos distintos, incluido el arranque de WiFi y BLE): es una cota
+pesimista y no dice cuándo pasó. Para el efecto del dashboard usar `http`.
+
+`/api/status` → `http`: `served`, `rejected` (503 por ocupado), `refused` (cerradas
+por exceso de sockets), `errors`, `active` (sockets abiertos), `busy` (respuestas
+en curso), `idf_min_resp` (ESP-IDF libre mínimo medido tras cada trozo enviado,
+desde el arranque) e `idf_min_last` (durante la última respuesta).
+
+`/api/status` → `ble_min`: capturas por minuto de los últimos 15 minutos (ver
+[TROUBLESHOOTING → BLE](TROUBLESHOOTING.md#ble)): `rows[]` con `t` (hora local),
+`all` (anuncios de cualquier dispositivo), `bthome`, `idf_min` (ESP-IDF libre mínimo
+de ese minuto) y `sensors` = `{canal o MAC: [anuncios, hueco_máx_s]}`.
 
 `/api/status` → `reset`: `hw` (causa de hardware) y `app` (motivo según la RTC, ver
 [TROUBLESHOOTING → Motivo del reinicio](TROUBLESHOOTING.md#motivo-del-reinicio)),

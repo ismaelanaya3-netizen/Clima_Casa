@@ -16,8 +16,9 @@ import bluetooth
 
 import config
 from ble import bthome
-from core import clock
-from system import log
+from ble.capture import PerMinute
+from core import clock, timeutil
+from system import health, log
 
 _IRQ_SCAN_RESULT = 5
 _IRQ_SCAN_DONE = 6
@@ -53,6 +54,8 @@ class Stats:
 
 
 stats = Stats()
+per_min = PerMinute(config.BLE_PERMIN_KEEP)   # capturas por sensor y minuto (ver capture.py)
+_TICK_LOOPS = 25                               # muestreo cada 25 × 200 ms = 5 s
 
 
 def _irq(event, data):
@@ -104,6 +107,7 @@ def _drain(now_ms):
     while _tail != _head:
         slot = _ring[_tail]
         mac = bytes(slot[0:6])
+        per_min.seen(mac, now_ms)
         rssi = slot[6] - 256 if slot[6] > 127 else slot[6]
         status, reading = bthome.parse(memoryview(slot)[8:8 + slot[7]])
         _tail = (_tail + 1) % len(_ring)
@@ -127,9 +131,38 @@ def summary():
         len(table) if table is not None else 0)
 
 
+def minute_now():
+    """Minuto para las filas por minuto: epoch // 60, o −(minutos de uptime) sin hora."""
+    ts = timeutil.now_unix()
+    return ts // 60 if ts else -(clock.uptime_s() // 60) - 1
+
+
+def minute_label(m):
+    if m < 0:
+        return "+%dmin" % (-m - 1)
+    return timeutil.format_hms(m * 60, config.TZ_OFFSET_S)[:5]
+
+
+def _tick():
+    try:
+        free = health.idf()[0]
+    except Exception:  # noqa: BLE001
+        free = None
+    m = minute_now()
+    closed = per_min.last_row()
+    per_min.tick(m, stats.adverts, stats.bthome, free)
+    if per_min.last_row() is not closed and table is not None:
+        per_min.forget(set(s.mac for s in table.values()))
+
+
 async def task():
+    n = 0
     while True:
         _drain(clock.ms())
+        n += 1
+        if n >= _TICK_LOOPS:
+            n = 0
+            _tick()
         if not _scanning and _ble is not None:
             stats.restarts += 1
             log.warn("ble", "el escaneo se detuvo; relanzando")

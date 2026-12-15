@@ -54,6 +54,14 @@ def _status_line(channels, table):
              m["idf_largest"], m["idf_min_free"], wifi.state,
              timeutil.format_iso(ts, config.TZ_OFFSET_S) if ts else "sin hora")
     log.info("estado", scanner.summary())
+    r = scanner.per_min.last_row()
+    if r is not None:
+        per = r[4]
+        txt = ", ".join("%s %d (hueco %ds)" % (
+            channels.by_mac(m).id if channels.by_mac(m) is not None else format_mac(m)[-5:],
+            e[0], e[1] // 1000) for m, e in per.items())
+        log.info("estado", "BLE min %s: %s | todos %d | idf mín %s", scanner.minute_label(r[0]),
+                 txt or "ningún BTHome", r[1], r[3])
     now = clock.ms()
     for s in table.values():
         c = channels.by_mac(s.mac)
@@ -160,7 +168,8 @@ async def main():
     log.info("sys", "watchdog activo: %d s", config.WDT_TIMEOUT_MS // 1000)
 
     channels = Channels(config.CHANNELS)
-    settings = Settings("/config.json", channels, config.THRESHOLDS)
+    settings = Settings("/config.json", channels, config.THRESHOLDS,
+                        getattr(config, "PLAUSIBLE_C", None))
     applied, err = settings.load()     # antes de precargar: trae MAC y offsets
     if err:
         log.error("sys", "/config.json ignorado (%s): se usan los valores de config.py", err)

@@ -47,6 +47,24 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(s2.as_dict(), s.as_dict())
         self.assertEqual(s2.as_dict()["channels"]["b"]["mac"], "A4:C1:38:00:00:02")
 
+    def test_plausible_defaults_and_edit(self):
+        ch = Channels(DEFS)
+        s = Settings(self.path, ch, TH, {"ble": (10, 45), "rtd": (5, 45), "b": (-5, 30)})
+        a, b, r0 = ch.items
+        self.assertEqual((a.t_min, a.t_max, r0.t_min, r0.t_max), (10, 45, 5, 45))
+        self.assertEqual((b.t_min, b.t_max), (0, 30))         # recortado al rango del BLE
+        s.update({"channels": {"r0": {"t_max": 70}}})
+        self.assertEqual((r0.t_min, r0.t_max), (5, 70))
+        for bad in ({"t_min": 46}, {"t_min": 44.5}, {"t_max": 61}, {"t_min": "x"}):
+            with self.assertRaises(ValueError):
+                s.update({"channels": {"a": bad}})
+        self.assertEqual((a.t_min, a.t_max), (10, 45))
+        ch2 = Channels(DEFS)
+        s2 = Settings(self.path, ch2, TH, {"rtd": (0, 40)})
+        self.assertEqual(s2.load(), (True, None))
+        self.assertEqual((ch2.items[2].t_min, ch2.items[2].t_max), (5, 70))   # config.json manda
+        self.assertEqual(s2.as_dict()["channels"]["r0"]["t_max"], 70)
+
     def test_all_or_nothing(self):
         ch, s = self.make()
         bad = [

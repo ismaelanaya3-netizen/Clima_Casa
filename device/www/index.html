@@ -2,6 +2,7 @@
 <html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Clima Casa</title>
+<link rel="icon" href="data:,">
 <style>
 :root{color-scheme:light;--bg:#f2f3f5;--card:#fff;--ink:#191919;--mute:#666;--grid:#e7e7e7;--axis:#c2c2c2;--ring:rgba(11,11,11,.1);
 --good:#0aac23;--warn:#fbb315;--serious:#f18a59;--bad:#dc3c3d;--accent:#257de0}
@@ -58,7 +59,7 @@ summary{cursor:pointer;font-weight:600;padding:4px 0}button.p{border-radius:8px;
   <p class="m">Los cambios se guardan en la tarjeta (<code>/config.json</code>) y se aplican al instante. Necesitan el token
   <code>API_TOKEN</code> de <code>secrets.py</code>; este navegador lo recuerda.</p>
   <label class="m">Token <input type="password" id="tok" autocomplete="off"></label>
-  <h2>Canales</h2><div class="scroll"><table><thead><tr><th>Canal</th><th>Nombre</th><th>MAC</th><th>Offset T (°C)</th><th>Offset H (%)</th></tr></thead><tbody id="ctab"></tbody></table></div>
+  <h2>Canales</h2><div class="scroll"><table><thead><tr><th>Canal</th><th>Nombre</th><th>MAC</th><th>Offset T (°C)</th><th>Offset H (%)</th><th>T mín (°C)</th><th>T máx (°C)</th></tr></thead><tbody id="ctab"></tbody></table></div>
   <h2>Umbrales</h2><div class="th" id="thr"></div>
   <button class="p" id="save">Guardar</button><span id="cmsg"></span>
 </details></section>
@@ -81,6 +82,16 @@ let CH=null,ORDER=[],KIND={},NAME={},LAST=null,HIST=null,chart=null,range='24h',
 let sel=new Set(JSON.parse(localStorage.ccSel2||'null')||[]);
 $('tok').value=localStorage.ccTok||'';
 
+// La tarjeta responde UNA petición a la vez (memoria de ESP-IDF): este panel
+// las hace en fila y, si recibe 503 (ocupado), espera Retry-After y reintenta.
+let QUEUE=Promise.resolve();
+function api(url,opt){
+  const run=async()=>{for(let i=0;;i++){
+    const r=await fetch(url,Object.assign({cache:'no-store'},opt));
+    if(r.status!==503||i>=4)return r;
+    await new Promise(ok=>setTimeout(ok,1000*(Number(r.headers.get('Retry-After'))||1)*(1+i/2)))}};
+  const p=QUEUE.then(run,run);QUEUE=p.catch(()=>{});return p;
+}
 const f=(v,d,u)=>v==null?'—':v.toFixed(d)+u;
 const age=s=>s==null?'sin datos':s<90?'hace '+s+' s':s<5400?'hace '+Math.round(s/60)+' min':'hace '+Math.round(s/3600)+' h';
 const color=id=>{const i=ORDER.indexOf(id);return i>=0&&i<8?(dark.matches?PD:PL)[i]:css('--mute')};
@@ -95,7 +106,9 @@ function card(c,d){
   e.append(el('div','n',c.name),el('div','t',f(c.t,1,'°')));
   // La fila de estado existe en TODAS las tarjetas (vacía si no aplica): así
   // "Caliente" no empuja las líneas de abajo ni desalinea la fila.
-  if(c.id===CH.baby&&c.t!=null){
+  if(implausible(c.id,c.t)){const r=tRange(c.id);e.style.borderLeftColor=css('--warn');
+    const g=tag('warn','Fuera de rango');g.title='Rango del canal: '+r[0]+' a '+r[1]+' °C (Configuración)';e.append(g)}
+  else if(c.id===CH.baby&&c.t!=null){
     const th=CH.thresholds,st=c.t>th.baby_red?['bad','Caliente']:c.t>=th.baby_amber?['warn','Tibio']:['good','Fresco'];
     e.style.borderLeftColor=css('--'+st[0]);e.append(tag(st[0],st[1]));
   }else e.append(el('div','tag'));
@@ -107,7 +120,8 @@ function card(c,d){
 function vent(j){
   const ext=j.channels.find(c=>c.id===CH.exterior),set=(st,t,d)=>{$('vdot').style.background=st?css('--'+st):'';$('vt').textContent=t;$('vd').textContent=d};
   if(!ext||!ext.ok)return set(null,'¿Ventilar ahora? —','Sin dato del exterior.');
-  const ins=j.channels.filter(c=>c.ok&&KIND[c.id]==='ble');
+  if(implausible(ext.id,ext.t))return set('warn','¿Ventilar ahora? —','El exterior marca '+f(ext.t,1,'°')+', fuera de rango: revisa la sonda.');
+  const ins=j.channels.filter(c=>c.ok&&KIND[c.id]==='ble'&&!implausible(c.id,c.t));
   if(!ins.length)return set(null,'¿Ventilar ahora? —','Afuera '+f(ext.t,1,'°')+'. Faltan datos de los sensores interiores.');
   const baby=ins.find(c=>c.id===CH.baby),ref=baby?baby.t:ins.reduce((a,c)=>a+c.t,0)/ins.length,
         refn=baby?baby.name:'el promedio interior',d=ref-ext.t,m=CH.thresholds.vent_margin;
@@ -116,9 +130,10 @@ function vent(j){
 }
 async function loadLatest(){
   try{
-    const j=await (await fetch('/api/latest',{cache:'no-store'})).json();LAST=j;
+    const j=await (await api('/api/latest')).json();LAST=j;
     const cards=$('cards'),empty=[];cards.replaceChildren();
-    for(const c of sortCards(j.channels)){if(hasSensor(c.id))cards.append(card(c,j.delta_ext[c.id]));else empty.push(c.name)}
+    const ext=j.channels.find(c=>c.id===CH.exterior),extBad=!ext||implausible(ext.id,ext.t);   // Δext sin sentido
+    for(const c of sortCards(j.channels)){if(hasSensor(c.id))cards.append(card(c,extBad||implausible(c.id,c.t)?null:j.delta_ext[c.id]));else empty.push(c.name)}
     $('empty').hidden=!empty.length;$('esum').textContent='Canales sin sensor ('+empty.length+')';
     $('elist').textContent=empty.join(' · ')+'. Se asignan en «Sensores sin asignar» o en Configuración.';
     vent(j);unassigned(j.unassigned);
@@ -161,17 +176,20 @@ async function loadHistory(){
   const now=Math.floor(Date.now()/1000),span=range==='24h'?86400:7*86400,step=range==='24h'?300:1800;
   $('hmsg').textContent='Cargando…';
   try{
-    const r=await fetch('/api/history?'+new URLSearchParams({ch:ids.join(','),from:now-span,to:now,step}),{cache:'no-store'});
+    const r=await api('/api/history?'+new URLSearchParams({ch:ids.join(','),from:now-span,to:now,step}));
     const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
     HIST=j;$('hmsg').textContent=j.rows.length?'':'Sin registros en este rango.';
   }catch(e){HIST=null;$('hmsg').textContent='No se pudo cargar el historial: '+e.message}
   draw();
 }
-// Rango físico creíble por tipo de canal. Lo de afuera NO se grafica (queda
-// como corte) y no cuenta para la escala Y: un cable suelto de una PT100 o un
-// valor viejo no deben aplastar el resto de la gráfica. Ver docs/API.md.
-const OK_RANGE={ble:[0,60],rtd:[-5,95],h:[0,100]};
-const okRange=id=>vr==='h'?OK_RANGE.h:OK_RANGE[KIND[id]]||OK_RANGE.rtd;
+// Lo que queda fuera del rango del canal NO se grafica (queda como corte) y no
+// cuenta para la escala Y: un cable suelto de una PT100 o un valor viejo no
+// deben aplastar el resto de la gráfica. Ver docs/API.md.
+// Rango = plausible del canal (t_min/t_max, editable en Configuración) ∩ rango del sensor.
+const tRange=id=>{const c=CH.channels[id]||{},s=(CH.sensor_range||{})[KIND[id]]||[-40,125];
+  return [Math.max(c.t_min??s[0],s[0]),Math.min(c.t_max??s[1],s[1])]};
+const okRange=id=>vr==='h'?[0,100]:tRange(id);
+const implausible=(id,t)=>{if(t==null)return false;const r=tRange(id);return t<r[0]||t>r[1]};
 function draw(){
   const tbl=$('tbl');tbl.replaceChildren();const bad={};
   if(!window.Chart){$('hmsg').textContent='Sin gráficas: no cargó Chart.js (¿el teléfono tiene internet?). Ver tabla.';}
@@ -222,7 +240,7 @@ function cfgForm(){
   const tb=$('ctab');tb.replaceChildren();
   for(const id of ORDER){const c=CH.channels[id],tr=el('tr');tr.dataset.id=id;
     const inp=(cls,v,dis)=>{const i=el('input',cls);i.value=v;if(dis){i.disabled=true;i.placeholder='—'}const td=el('td');td.append(i);return td};
-    tr.append(el('td',null,id),inp('name',c.name),inp('mac',c.mac||'',KIND[id]!=='ble'),inp('num',c.t_off),inp('num',KIND[id]==='ble'?c.h_off:'',KIND[id]!=='ble'));
+    tr.append(el('td',null,id),inp('name',c.name),inp('mac',c.mac||'',KIND[id]!=='ble'),inp('num',c.t_off),inp('num',KIND[id]==='ble'?c.h_off:'',KIND[id]!=='ble'),inp('num',c.t_min??''),inp('num',c.t_max??''));
     tb.append(tr)}
   const th=$('thr');th.replaceChildren();
   for(const k in CH.thresholds){const l=el('label',null,TH_LABEL[k]||k),i=el('input','num');i.type='number';i.step='any';i.value=CH.thresholds[k];i.dataset.k=k;l.append(i);th.append(l)}
@@ -231,14 +249,15 @@ async function post(body){
   const m=$('cmsg');m.textContent='Guardando…';m.style.color='';
   localStorage.ccTok=$('tok').value;
   try{
-    const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+$('tok').value},body:JSON.stringify(body)});
+    const r=await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+$('tok').value},body:JSON.stringify(body)});
     const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
     setChannels(j);m.textContent='✓ Guardado';loadLatest();
   }catch(e){m.textContent='✗ '+e.message;m.style.color=css('--bad');$('cfg').open=true}
 }
 $('save').onclick=()=>{
   const body={channels:{},thresholds:{}},num=v=>v===''?0:Number(v);
-  for(const tr of $('ctab').children){const [n,mac,t,h]=tr.querySelectorAll('input'),o={name:n.value,t_off:num(t.value)};
+  for(const tr of $('ctab').children){const [n,mac,t,h,lo,hi]=tr.querySelectorAll('input'),o={name:n.value,t_off:num(t.value)};
+    if(lo.value!==''&&hi.value!==''){o.t_min=Number(lo.value);o.t_max=Number(hi.value)}
     if(KIND[tr.dataset.id]==='ble'){o.mac=mac.value.trim();o.h_off=num(h.value)}body.channels[tr.dataset.id]=o}
   for(const i of $('thr').querySelectorAll('input'))body.thresholds[i.dataset.k]=Number(i.value);
   post(body);
@@ -251,11 +270,16 @@ function setChannels(j){
   cfgForm();chips();
 }
 async function init(){
-  try{setChannels(await (await fetch('/api/channels',{cache:'no-store'})).json())}
+  try{setChannels(await (await api('/api/channels')).json())}
   catch(e){$('st').textContent='Sin conexión con el gateway';return setTimeout(init,10000)}
   await loadLatest();
   window.addEventListener('load',loadHistory);if(document.readyState==='complete')loadHistory();
-  setInterval(loadLatest,10000);setInterval(loadHistory,300000);
+  // Cada 15 s (y nada mientras la pestaña está en segundo plano): menos sockets.
+  setInterval(()=>{if(!document.hidden)loadLatest()},15000);
+  setInterval(()=>{if(!document.hidden)loadHistory()},300000);
+  let hidAt=0;document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){hidAt=Date.now();return}
+    loadLatest();if(Date.now()-hidAt>300000)loadHistory()});
 }
 init();
 </script></body></html>

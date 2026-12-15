@@ -281,6 +281,33 @@ cada minuto; el detalle está en `/api/status` → `ble`.
 | Cuelgue tras apagar/encender BLE | Conocido en 1.22.1 (3.er ciclo `active(False)`/`active(True)` → `StoreProhibited`). El firmware ya no apaga BLE nunca; los envíos van en el modo envío |
 | Sensor en "sin asignar" | Copiar la MAC en `device/config.py` → `CHANNELS` y desplegar |
 
+### Captura baja (pocos anuncios por sensor)
+
+Cada minuto el log trae `BLE min HH:MM: hab_principal 3 (hueco 41s), sala 2 (52s) |
+todos 140 | idf mín 7400`, y `/api/status` → `ble_min` guarda los últimos 15
+minutos. Esperado con pvvx a 2,5 s: **24 anuncios/min por sensor** con escucha
+continua. Qué limita la captura, en orden:
+
+1. **Ventana de escaneo**: `BLE_SCAN_WINDOW_US / BLE_SCAN_INTERVAL_US` = 30/100 ms →
+   la radio escucha el **30 %** del tiempo. Cada anuncio se emite en los 3 canales
+   seguidos (~1 ms): en promedio se atrapa ~1 de cada 3. Techo teórico: ~7/min.
+2. **Coexistencia con WiFi**: ESP32 tiene una sola radio; mientras WiFi transmite o
+   espera un beacon, BLE no escucha. Con tráfico web (dashboard) baja más.
+3. **RSSI**: por debajo de ~−80 dBm se pierden paquetes aunque la radio escuche.
+   Antena del ESP32 lejos de metal, del cable de 12 V y de la caja; probar girar la
+   tarjeta.
+
+¿Y la memoria? El controlador BLE del ESP32 usa memoria propia reservada al
+arrancar, y NimBLE (el host) reserva sus búferes de eventos al iniciar: no piden
+memoria a ESP-IDF por cada anuncio. Si el host se atrasa, NimBLE descarta
+informes de anuncio, pero eso depende de que el lazo de Python atienda a tiempo,
+no del ESP-IDF libre. Para confirmarlo con datos: en `ble_min`, si `all` (todos los
+dispositivos) **no baja** en los minutos con `idf_min` bajo, la memoria no influye.
+
+Prueba A/B (10 min cada una, sin tocar nada más): ventana 30/100 y luego 90/100
+(`BLE_SCAN_WINDOW_US = 90000`, desplegar solo `config`). Si las capturas por sensor
+suben ~3× la limitante era la ventana; si apenas cambian, son RSSI o coexistencia.
+
 ## Modo envío (sync)
 
 | Síntoma | Causa y solución |

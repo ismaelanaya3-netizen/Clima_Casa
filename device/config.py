@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.5.1-mpy"
+FW_VERSION = "0.5.2-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -68,6 +68,17 @@ EXTERIOR_ID = "rtd_exterior"   # referencia para delta_ext y "¿Ventilar ahora?"
 BABY_ID = "hab_principal"
 SENSOR_STALE_S = 15 * 60       # sin datos más tiempo → "ok": false
 
+# Rango PLAUSIBLE de temperatura (°C) por canal: fuera de él el dato se guarda
+# igual, pero el dashboard no lo grafica, la tarjeta dice "Fuera de rango" y
+# (fase 5) no dispara alertas. Clave = tipo ("ble"/"rtd") o id de canal (gana
+# el id). Editable por canal en el dashboard. Debe caber en el rango del
+# sensor: BLE 0 a 60 °C, PT100 RTD_MIN_VALID_C a RTD_MAX_VALID_C.
+PLAUSIBLE_C = {
+    "ble": (10, 45),            # interiores
+    "rtd": (5, 45),             # exterior
+    "rtd_culata": (5, 70),      # superficie al sol: puede pasar de 45
+}
+
 # Umbrales por defecto (editables por POST /api/config → /config.json).
 THRESHOLDS = {
     "baby_amber": 24.0,       # °C: tarjeta del canal BABY_ID en ámbar desde aquí
@@ -89,6 +100,7 @@ BLE_SCAN_INTERVAL_US = 100000
 BLE_SCAN_WINDOW_US = 30000
 BLE_RING_SLOTS = 16       # anuncios BTHome en cola entre la IRQ y la tarea
 BLE_MAX_SENSORS = 16      # asignados + vecinos BTHome (~300 B de RAM c/u)
+BLE_PERMIN_KEEP = 15      # minutos de capturas por sensor en /api/status → ble_min
 
 # ---------------------------------------------------------------------------
 # Red y hora
@@ -107,8 +119,11 @@ TZ_OFFSET_S = -5 * 3600   # Colombia, sin horario de verano (solo para mostrar)
 # Web
 # ---------------------------------------------------------------------------
 HTTP_PORT = 80
-HTTP_MAX_CONN = 2         # conexiones simultáneas; el resto recibe 503
-HTTP_TIMEOUT_S = 5
+HTTP_MAX_CONN = 1         # respuestas a la vez; otra petición recibe 503 (memoria ESP-IDF)
+HTTP_MAX_OPEN = 3         # sockets abiertos (incl. preconexiones del navegador); más → se cierran
+HTTP_TIMEOUT_S = 3        # para recibir la petición completa
+HTTP_CHUNK = 1024         # bytes por escritura al socket
+HTTP_PACE_MS = 15         # pausa entre trozos: lwIP no acumula la respuesta entera
 
 # ---------------------------------------------------------------------------
 # Robustez

@@ -2,7 +2,8 @@
 #
 # Se editan con POST /api/config (con token) y pisan los valores por defecto
 # de config.py al arrancar:
-#   canales:  nombre, MAC (solo BLE) y offsets de calibración (T y, en BLE, H)
+#   canales:  nombre, MAC (solo BLE), offsets de calibración (T y, en BLE, H)
+#             y rango plausible de T (t_min/t_max, °C; config.PLAUSIBLE_C)
 #   umbrales: config.THRESHOLDS (colores del dashboard, "¿Ventilar?", alertas)
 # Los canales (id, tipo, orden) no se agregan ni se quitan por aquí: definen
 # el formato del registro de 5 min (storage.record).
@@ -24,6 +25,9 @@ RANGES = {
 T_OFF_MAX = 10.0      # °C
 H_OFF_MAX = 20.0      # %
 NAME_MAX = 32
+# Rango del SENSOR (°C): el plausible de cada canal debe caber aquí.
+SENSOR_RANGE = {"ble": (0, 60), "rtd": (-40, 125)}
+PLAUS_MIN_SPAN = 1
 
 
 def _num(v, lo, hi, what):
@@ -35,11 +39,17 @@ def _num(v, lo, hi, what):
 
 
 class Settings:
-    def __init__(self, path, channels, defaults):
+    def __init__(self, path, channels, defaults, plausible=None):
         self.path = path
         self.channels = channels
         self.th = dict(defaults)
         self.saves = 0
+        plausible = plausible or {}
+        for c in channels.items:
+            lo, hi = plausible.get(c.id) or plausible.get(c.kind) or SENSOR_RANGE[c.kind]
+            s_lo, s_hi = SENSOR_RANGE[c.kind]
+            c.t_min = max(lo, s_lo)
+            c.t_max = min(hi, s_hi)
 
     # ------------------------------------------------------------ validación
 
@@ -100,6 +110,14 @@ class Settings:
                     raise ValueError("%s: las PT100 no miden humedad" % cid)
                 v = _num(ch["h_off"], -H_OFF_MAX, H_OFF_MAX, cid + ".h_off")
                 ops.append(("h_off", c, int(round(v * 100))))
+            if "t_min" in ch or "t_max" in ch:
+                s_lo, s_hi = SENSOR_RANGE[c.kind]
+                lo = _num(ch.get("t_min", c.t_min), s_lo, s_hi, cid + ".t_min")
+                hi = _num(ch.get("t_max", c.t_max), s_lo, s_hi, cid + ".t_max")
+                if hi - lo < PLAUS_MIN_SPAN:
+                    raise ValueError("%s: t_max debe superar a t_min en al menos %d °C"
+                                     % (cid, PLAUS_MIN_SPAN))
+                ops.append(("plaus", c, lo, hi))
         return ops
 
     def _apply(self, ops):
@@ -115,6 +133,8 @@ class Settings:
                 op[1].t_offset_c100 = op[2]
             elif k == "h_off":
                 op[1].h_offset_p100 = op[2]
+            elif k == "plaus":
+                op[1].t_min, op[1].t_max = op[2], op[3]
 
     def update(self, d, save=True):
         """Valida y aplica un cambio parcial. Lanza ValueError si no es válido."""
@@ -127,7 +147,8 @@ class Settings:
     def as_dict(self):
         chans = {}
         for c in self.channels.items:
-            o = {"name": c.name, "t_off": c.t_offset_c100 / 100}
+            o = {"name": c.name, "t_off": c.t_offset_c100 / 100,
+                 "t_min": c.t_min, "t_max": c.t_max}
             if c.kind == "ble":
                 o["mac"] = format_mac(c.mac) if c.mac is not None else ""
                 o["h_off"] = c.h_offset_p100 / 100

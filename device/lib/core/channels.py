@@ -37,6 +37,8 @@ class Channel:
         self.rtd_index = source if kind == "rtd" else None
         self.t_offset_c100 = 0      # calibración (fase 4)
         self.h_offset_p100 = 0
+        self.t_min = None           # rango plausible (°C); lo fija core.settings
+        self.t_max = None
 
 
 class Channels:

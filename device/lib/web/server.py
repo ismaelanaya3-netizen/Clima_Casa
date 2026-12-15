@@ -3,8 +3,23 @@
 # - GET/HEAD para `routes`; POST solo para `post_routes`, con cuerpo de hasta
 #   MAX_BODY bytes (más → 413). De las cabeceras solo se guardan las de
 #   _KEEP (largo del cuerpo y token). Una petición por conexión (Connection: close).
-# - Máximo config.HTTP_MAX_CONN conexiones a la vez; las demás reciben 503.
-# - Lectura de la petición con tiempo límite (config.HTTP_TIMEOUT_S).
+# - MEMORIA DE ESP-IDF: cada byte que se escribe en un socket queda en búferes
+#   de lwIP/WiFi (memoria de ESP-IDF, no del montón de Python) hasta que el
+#   cliente confirma. lwIP acepta hasta ~5,7 KB por conexión de golpe, y con
+#   BLE activo quedan ~10 KB libres. Por eso:
+#     · se responde UNA petición a la vez (config.HTTP_MAX_CONN); si llega otra
+#       mientras tanto recibe 503 + Retry-After (el dashboard reintenta; una
+#       página recibe un HTML que se recarga solo);
+#     · se envía en trozos de config.HTTP_CHUNK con una pausa de
+#       config.HTTP_PACE_MS entre trozos: lwIP no acumula toda la respuesta;
+#     · sockets abiertos a la vez (incluye los que aún no mandan la petición,
+#       p. ej. las preconexiones del navegador): config.HTTP_MAX_OPEN; uno más se
+#       cierra sin respuesta. La petición se lee con tiempo límite
+#       (config.HTTP_TIMEOUT_S) y el socket se cierra apenas termina la respuesta.
+#     · Se mide el ESP-IDF libre tras cada trozo: stats() → idf_min_resp (mínimo
+#       durante respuestas desde el arranque) e idf_min_last (última respuesta).
+#   MicroPython 1.22.1 no implementa SO_LINGER ni SO_SNDBUF en ESP32 (solo
+#   SO_REUSEADDR/SO_BROADCAST): el ritmo de envío es la única palanca.
 # - Rutas: dict ruta → función(req) que devuelve (status, content_type, body,
 #   headers_extra). body puede ser str/bytes o un ITERABLE de str: entonces se
 #   envía por partes (lotes de ~256 B) sin Content-Length; el cierre de la
@@ -20,8 +35,13 @@ import os
 import config
 from system import log
 
+try:
+    import esp32
+except ImportError:  # CPython (pruebas)
+    esp32 = None
+
 WWW = "/www"
-_CHUNK = 512
+_CHUNK = config.HTTP_CHUNK
 _TYPES = {"html": "text/html; charset=utf-8", "js": "application/javascript",
           "css": "text/css", "json": "application/json", "svg": "image/svg+xml",
           "ico": "image/x-icon", "txt": "text/plain; charset=utf-8"}
@@ -33,11 +53,42 @@ MAX_BODY = 2048
 
 routes = {}
 post_routes = {}
-active = 0
+active = 0          # sockets abiertos (leyendo la petición o respondiendo)
+busy = 0            # respuestas en curso (≤ HTTP_MAX_CONN)
 served = 0
-rejected = 0
+rejected = 0        # 503: ya había una respuesta en curso
+refused = 0         # cerradas sin respuesta: demasiados sockets abiertos
 errors = 0
+idf_min_resp = None     # ESP-IDF libre mínimo medido durante respuestas
+idf_min_last = None     # … durante la última respuesta
 _buf = bytearray(_CHUNK)
+_BUSY_HTML = ('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="2">'
+              "<p>Clima Casa: ocupado, reintentando…</p>")
+
+
+def _idf_free():
+    if esp32 is None:
+        return None
+    free = 0
+    for _t, f, _b, _m in esp32.idf_heap_info(esp32.HEAP_DATA):
+        free += f
+    return free
+
+
+async def _put(writer, data):
+    """Escribe un trozo, espera a que lwIP lo tome y deja pasar HTTP_PACE_MS
+    para que el cliente confirme antes del siguiente (búferes de ESP-IDF)."""
+    global idf_min_resp, idf_min_last
+    writer.write(data)
+    await writer.drain()
+    f = _idf_free()
+    if f is not None:
+        if idf_min_last is None or f < idf_min_last:
+            idf_min_last = f
+        if idf_min_resp is None or f < idf_min_resp:
+            idf_min_resp = f
+    if config.HTTP_PACE_MS:
+        await asyncio.sleep(config.HTTP_PACE_MS / 1000)
 
 
 class Request:
@@ -81,7 +132,7 @@ def _exists(path):
         return None
 
 
-async def _head(writer, status, ctype, length, extra=None):
+def _head(status, ctype, length, extra=None):
     h = "HTTP/1.0 %d %s\r\nContent-Type: %s\r\nConnection: close\r\n" % (
         status, _REASONS.get(status, ""), ctype)
     if length is not None:
@@ -89,13 +140,12 @@ async def _head(writer, status, ctype, length, extra=None):
     if extra:
         for k, v in extra:
             h += "%s: %s\r\n" % (k, v)
-    writer.write((h + "\r\n").encode())
-    await writer.drain()
+    return (h + "\r\n").encode()
 
 
 async def _send_stream(writer, status, ctype, parts, extra, head_only):
     try:
-        await _head(writer, status, ctype, None, extra)
+        await _put(writer, _head(status, ctype, None, extra))
         if head_only:
             return
         batch = []
@@ -103,14 +153,12 @@ async def _send_stream(writer, status, ctype, parts, extra, head_only):
         for p in parts:
             batch.append(p)
             size += len(p)
-            if size >= 256:
-                writer.write("".join(batch).encode())
-                await writer.drain()
+            if size >= _CHUNK:
+                await _put(writer, "".join(batch).encode())
                 batch = []
                 size = 0
         if batch:
-            writer.write("".join(batch).encode())
-            await writer.drain()
+            await _put(writer, "".join(batch).encode())
     finally:
         # Si el cliente cortó a mitad, cierra el generador (y los archivos que
         # tenga abiertos, p. ej. /api/history) sin esperar al recolector.
@@ -125,10 +173,16 @@ async def send(writer, status, ctype, body, extra=None, head_only=False):
         return
     if isinstance(body, str):
         body = body.encode()
-    await _head(writer, status, ctype, len(body), extra)
-    if not head_only and body:
-        writer.write(body)
-        await writer.drain()
+    h = _head(status, ctype, len(body), extra)
+    if head_only or not body:
+        await _put(writer, h)
+    elif len(h) + len(body) <= _CHUNK:
+        await _put(writer, h + body)          # un solo segmento TCP
+    else:
+        await _put(writer, h)
+        mv = memoryview(body)
+        for i in range(0, len(body), _CHUNK):
+            await _put(writer, mv[i:i + _CHUNK])
 
 
 async def _static(writer, path, head_only):
@@ -148,7 +202,7 @@ async def _static(writer, path, head_only):
         size = _exists(full)
         if size is None:
             return False
-    await _head(writer, 200, ctype, size, extra)
+    await _put(writer, _head(200, ctype, size, extra))
     if head_only:
         return True
     with open(full, "rb") as f:
@@ -156,8 +210,7 @@ async def _static(writer, path, head_only):
             n = f.readinto(_buf)
             if not n:
                 break
-            writer.write(_buf if n == _CHUNK else _buf[:n])
-            await writer.drain()
+            await _put(writer, _buf if n == _CHUNK else _buf[:n])
     return True
 
 
@@ -193,21 +246,35 @@ async def _read_request(reader):
     return req
 
 
+async def _busy(writer, req):
+    """503 mientras hay otra respuesta en curso."""
+    global rejected
+    rejected += 1
+    extra = [("Retry-After", "1"), ("Cache-Control", "no-store")]
+    if req.path.startswith("/api/"):
+        await send(writer, 503, "application/json", '{"error":"ocupado"}', extra)
+    else:
+        await send(writer, 503, "text/html; charset=utf-8", _BUSY_HTML, extra)
+
+
 async def _handle(reader, writer):
-    global active, served, rejected, errors
-    if active >= config.HTTP_MAX_CONN:
-        rejected += 1
-        try:
-            await send(writer, 503, "text/plain", "ocupado\n", [("Retry-After", "2")])
-        except Exception:  # noqa: BLE001
-            pass
+    global active, busy, served, errors, refused, idf_min_last
+    if active >= config.HTTP_MAX_OPEN:
+        refused += 1                 # ni siquiera se lee: cerrar libera lo antes posible
         await _close(writer)
         return
     active += 1
+    mine = False
     try:
         req = await asyncio.wait_for(_read_request(reader), config.HTTP_TIMEOUT_S)
         if req is None:
             return
+        if busy >= config.HTTP_MAX_CONN:
+            await _busy(writer, req)
+            return
+        busy += 1
+        mine = True
+        idf_min_last = None
         head_only = req.method == "HEAD"
         if req.method == "POST":
             handler = post_routes.get(req.path)
@@ -241,6 +308,8 @@ async def _handle(reader, writer):
         except Exception:  # noqa: BLE001
             pass
     finally:
+        if mine:
+            busy -= 1
         active -= 1
         await _close(writer)
         gc.collect()
@@ -255,10 +324,12 @@ async def _close(writer):
 
 
 async def start():
-    srv = await asyncio.start_server(_handle, "0.0.0.0", config.HTTP_PORT, backlog=4)
+    srv = await asyncio.start_server(_handle, "0.0.0.0", config.HTTP_PORT, backlog=2)
     log.info("web", "servidor HTTP en puerto %d", config.HTTP_PORT)
     return srv
 
 
 def stats():
-    return {"served": served, "rejected": rejected, "errors": errors, "active": active}
+    return {"served": served, "rejected": rejected, "refused": refused, "errors": errors,
+            "active": active, "busy": busy, "idf_min_resp": idf_min_resp,
+            "idf_min_last": idf_min_last}

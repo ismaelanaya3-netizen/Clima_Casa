@@ -17,6 +17,7 @@ import config
 from core import clock, history, timeutil
 from core.channels import format_mac
 from core.latest import build_latest
+from core.settings import SENSOR_RANGE
 from storage import record
 from system import health, log
 from web.jsonstream import Lazy, chunks
@@ -79,6 +80,7 @@ def channels_route(_req):
     d["step_s"] = config.AGG_WINDOW_S
     d["history_max_days"] = config.HISTORY_MAX_DAYS
     d["tz_offset_s"] = config.TZ_OFFSET_S
+    d["sensor_range"] = SENSOR_RANGE
     return 200, _JSON, chunks(d, 2), _HDR
 
 
@@ -158,6 +160,24 @@ def _storage():
     return st
 
 
+def _ble_min(scanner):
+    """Capturas por sensor y por minuto (ver ble/capture.py)."""
+    def name_of(mac):
+        c = channels.by_mac(mac)
+        return c.id if c is not None else format_mac(mac)
+
+    rows = scanner.per_min.as_list(name_of, scanner.minute_label)
+    assigned = [c.id for c in channels.items if c.kind == "ble" and c.mac is not None]
+    for r in rows:
+        for cid in assigned:
+            if cid not in r["sensors"]:
+                r["sensors"][cid] = [0, None]       # ni un anuncio en ese minuto
+    return {"scan_interval_ms": config.BLE_SCAN_INTERVAL_US // 1000,
+            "scan_window_ms": config.BLE_SCAN_WINDOW_US // 1000,
+            "note": "sensors: [anuncios, hueco_max_s]; all: anuncios de cualquier dispositivo",
+            "rows": rows}
+
+
 def _status_items():
     """Pares (sección, valor) de /api/status, calculados uno a uno."""
     # Módulos con hardware: se importan aquí para que latest() sea probable en CPython.
@@ -186,6 +206,7 @@ def _status_items():
     ble["sensors"] = len(table)
     yield "ble", ble
     ble = None
+    yield "ble_min", _ble_min(scanner)
     yield "sensors", _sensors(clock.ms())
     yield "rtd", _rtd()
     yield "http", server.stats()
