@@ -1,5 +1,8 @@
 # Clima Casa — monitoreo térmico del apartamento
 
+> ⚠ **Migración en curso a MicroPython v1.22.1** (la tarjeta no admite flasheo por
+> USB). El código C++/Arduino de las fases 0–2 está en la rama `arduino-legacy`.
+
 > Nombre provisional (`XX_Clima_Casa`): reemplazar según la nomenclatura del portafolio.
 
 Gateway ESP32 que recibe sensores BLE LYWSD03MMC (firmware pvvx, BTHome v2) y
@@ -132,12 +135,10 @@ dan ~88 días (plan B: ~78 días). Objetivo: 60–75 días. Se confirma en la fa
 
 - **SPI lento (≤ 500 kHz–1 MHz):** SDI, SCLK y CS llegan al MAX31865 por diodos
   con pull-ups; los flancos de subida son lentos.
-- **GPIO12 (MISO de RTD #1) es pin de arranque MTDI.** Si está en alto al
-  encender, la flash se configura a 1,8 V y el ESP32 no arranca. Si aparecen
-  fallas de arranque (`flash read err` o el chip no arranca con la PT100
-  conectada), fijar el voltaje de la flash por eFuse:
-  `espefuse.py --port <PUERTO> set_flash_voltage 3.3V`.
-  **Es irreversible.** Hacerlo solo si es necesario y dejarlo anotado aquí.
+- **No se puede flashear por USB** (en download mode la flash no responde). El
+  eFuse `set_flash_voltage 3.3V` ya está quemado y no lo resolvió. MicroPython
+  v1.22.1 está instalado y el código se sube por el REPL. Detalle en
+  [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md#flasheo-por-usb-no-es-posible-en-esta-tarjeta).
 - **GPIO2 (CS de RTD #1)** debe estar en bajo o flotante para el modo descarga.
   Si el flasheo por USB falla, mantener presionado BOOT durante la carga.
 - **GPIO9/GPIO10 (RS232)** son de la flash interna: el RS232 queda fuera de servicio.

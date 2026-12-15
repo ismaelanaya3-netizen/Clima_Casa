@@ -1,5 +1,9 @@
 # Solución de problemas — gateway Clima Casa
 
+> **Plataforma:** desde 2026-12-15 el firmware es **MicroPython v1.22.1**. El
+> firmware C++/Arduino queda en la rama `arduino-legacy`. Las secciones de PT100 y
+> BLE describen mensajes del firmware C++ y se actualizan durante la migración.
+
 Primero, el diagnóstico rápido:
 
 - **Serial (115200):** al arrancar imprime el motivo del reset (`reset: power_on /
@@ -47,52 +51,56 @@ muestra `"reset": {"hw": "brownout", "unexpected": true}` si volvió a pasar.
 
 ---
 
-## Flasheo
+## Flasheo por USB: NO es posible en esta tarjeta
 
-### `esptool`: "Failed to communicate with the flash chip"
+### Estado (diagnóstico cerrado el 2026-12-15)
 
-**Sospecha:** GPIO12 (MTDI) está en **alto** al entrar en modo descarga. GPIO12 es
-pin de arranque: si está en alto durante el reset, el ESP32 alimenta la flash
-interna a **1,8 V** en vez de 3,3 V y no puede leerla. En esta tarjeta GPIO12 es el
-**MISO del MAX31865 #1** (canal `rtd_culata`), y algo en esa línea puede estar
-llevándolo a alto.
+| Prueba | Resultado |
+|---|---|
+| `esptool flash_id` en download mode, con stub | flash_id `00`, luego `FF`: la flash no responde |
+| Lo mismo sin stub (`--no-stub`) | Igual: `00` / `FF` |
+| eFuse `set_flash_voltage 3.3V` | **Ya quemado** (`XPD_SDIO_FORCE = True`). **No lo resolvió** |
+| Arranque normal (desde la flash) | Funciona perfecto: MicroPython v1.22.1 corre sin problemas |
 
-**Procedimiento (de menor a mayor riesgo):**
+**Conclusiones:**
 
-1. **Medir GPIO12.** Con la tarjeta alimentada y **EN presionado** (chip en reset),
-   medir el voltaje de GPIO12 contra GND.
-   - Menos de ~0,8 V: GPIO12 no es la causa. Revisar el cable, el puerto, BOOT/EN y
-     probar `--baud 115200`.
-   - Más de ~2 V: se confirma la sospecha. Seguir al paso 2.
-2. **Prueba con resistencia.** Poner temporalmente **1 kΩ entre GPIO12 y GND solo
-   durante el flasheo**: mantener BOOT, pulsar y soltar EN, flashear y retirar la
-   resistencia.
-   - Si así flashea bien, la causa queda confirmada.
-   - Con CS en alto el SDO del MAX31865 queda en alta impedancia, así que la
-     resistencia no pelea con él durante el arranque.
-3. **Arreglo reversible (preferible).** Si la causa está confirmada, poner una
-   resistencia **fija** de 4,7–10 kΩ de GPIO12 a GND.
-   - Antes, comprobar que las lecturas de `rtd_culata` siguen bien: `health: ok` y
-     `spi_errors: 0` en `/api/status`.
-4. **Arreglo definitivo por eFuse (IRREVERSIBLE).** Solo si el paso 3 no es viable.
-   Fija la flash a 3,3 V y hace que el chip ignore GPIO12 al arrancar:
+- La hipótesis de GPIO12/MTDI (flash a 1,8 V) **queda descartada**: con el eFuse
+  quemado, GPIO12 ya no influye en el voltaje de la flash y la falla sigue.
+- **No se puede flashear por USB**: ni otro firmware ni actualizar MicroPython.
+  La tarjeta queda con **MicroPython v1.22.1** (Generic ESP32) y todo el código del
+  proyecto debe ser compatible con esa versión.
+- El código se sube **por el REPL**, que no necesita download mode: `mpremote`,
+  Thonny o `tools/deploy.py`.
+- ⚠ **El eFuse es irreversible**: este ESP32 queda con la flash fija a 3,3 V. Es lo
+  correcto para el WROOM-32D, así que no tiene efectos negativos.
 
-   ```bash
-   espefuse.py --port <PUERTO> summary            # revisar XPD_SDIO_* antes
-   espefuse.py --port <PUERTO> set_flash_voltage 3.3V
-   ```
+### Causa raíz: pendiente
 
-   - El WROOM-32D lleva flash de 3,3 V, así que este valor es el correcto para el
-     módulo.
-   - Un eFuse **no se puede revertir**: ese ESP32 queda así para siempre.
-   - Anotar en el README la fecha y la tarjeta en la que se hizo.
+**Sospecha actual:** GPIO9/GPIO10 (SD2/SD3) están cableados al **MAX3232** (RS232
+TX/RX). En el WROOM-32D esos pines son líneas de la flash interna (HD/WP). En download
+mode el ROM accede a la flash de forma distinta al arranque normal. Si el MAX3232
+fuerza un nivel en HD o WP, la flash puede quedar en *hold* o ignorar los comandos,
+y se lee `00`/`FF`.
 
-### El flasheo falla por GPIO2 (CS del MAX31865 #1)
+Pruebas pendientes (cuando se quiera recuperar el flasheo por USB):
 
-GPIO2 debe estar en bajo o flotante para entrar en modo descarga. Si `esptool` no
-logra sincronizar, mantener **BOOT** presionado durante toda la carga.
+1. Con la tarjeta en download mode (BOOT + EN), medir GPIO9 y GPIO10: deberían
+   estar en alto.
+2. Aislar el MAX3232: levantar su alimentación o cortar la pista hacia SD2/SD3, y
+   repetir `esptool.py flash_id`.
+3. Si se confirma, la corrección es de hardware en la próxima revisión de la
+   tarjeta: **no conectar nada a GPIO6–11** en el WROOM-32D.
 
----
+### Cómo recuperar acceso si el programa se cuelga
+
+Sin download mode, el REPL es la **única** vía de acceso. Por eso el `main.py`
+del proyecto debe tener un **modo seguro**: no arrancar la aplicación si BOOT
+(GPIO0) está presionado al encender, y dejar el REPL libre para `mpremote`. Hasta
+que eso esté en la tarjeta:
+
+- `mpremote` interrumpe con Ctrl-C. Si el programa entra en un bucle de
+  reinicios, conectar justo después del reset y enviar Ctrl-C varias veces.
+- Nunca subir un `main.py` que active el watchdog antes del punto de modo seguro.
 
 ## PT100 / MAX31865
 
