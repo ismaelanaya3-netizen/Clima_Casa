@@ -53,14 +53,22 @@ def _status_text():
     return "%s (%s)" % (_STATUS.get(s, "?"), s)
 
 
-async def task(ssid, password):
-    global _wlan, state, connects
+def init():
+    """Enciende la radio (síncrono) para que mem.stage("wifi") mida su costo."""
+    global _wlan
+    if _wlan is not None:
+        return
     try:
         network.hostname(config.HOSTNAME)
     except Exception:  # noqa: BLE001 — no todas las versiones lo exponen
         pass
     _wlan = network.WLAN(network.STA_IF)
     _wlan.active(True)
+
+
+async def task(ssid, password):
+    global state, connects
+    init()
     backoff = config.WIFI_BACKOFF_MIN_S
 
     while True:

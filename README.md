@@ -176,18 +176,28 @@ importa para TLS), `idf_min_free`, y `stages` con la memoria tras cada etapa del
 - **WiFi + BLE:** el ahorro de energía del módem WiFi queda en su valor por defecto
   (encendido); es lo que permite que convivan.
 
-## Memoria (llenar en la tarjeta)
+## Memoria (medida en la tarjeta, M2, 2026-12-14)
 
-RAM libre de partida: ~153 KB tras soft reboot. Sistema de archivos: 2 MB, 1,84 MB libres.
+Hay dos montones: el de Python (gc) y el de ESP-IDF (idf), de donde reservan
+WiFi, NimBLE, lwIP y TLS. **El límite es el de ESP-IDF**, no el de Python.
 
 | Etapa (serial `mem: tras …`) | gc libre | idf libre | idf bloque mayor |
 |---|---|---|---|
-| arranque | — | — | — |
-| wifi | — | — | — |
-| rtd | — | — | — |
-| ble | — | — | — |
-| web | — | — | — |
-| mínimo tras 24 h (`/api/status`) | — | — | — |
+| arranque | 118.960 | 138.988 | 110.592 |
+| rtd | 116.480 | 137.164 | 110.592 |
+| wifi (*) | 116.064 | 137.164 | 110.592 |
+| ble | 107.136 | 108.156 | 102.400 |
+| web (*) | 76.480 | 74.224 | 73.728 |
+| a los 3 min, WiFi conectado | 63.728 | 9.496 | 8.704 |
+| mínimo en 3 min (`/api/status`) | 61.152 | 2.564 (cota inferior) | — |
+
+(*) En esa medición la radio WiFi aún no se había encendido en la etapa "wifi"; su
+costo quedó en "web". Corregido después: `wifi.init()` es síncrono antes de medir.
+
+**Consecuencia para la fase 5:** con WiFi + BLE + web activos quedan ~9 KB libres
+en ESP-IDF y un bloque contiguo de ~8,7 KB; TLS necesita bastante más. Antes de
+escribir la sincronización hay que medir con una sonda TLS (BLE pausado vs. BLE
+apagado con `ble.active(False)`).
 
 ## Validación en la tarjeta (M0 + M1)
 

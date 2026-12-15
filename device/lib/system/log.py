@@ -28,7 +28,7 @@ def _write(lvl, tag, fmt, args):
         print(timeutil.format_hms(ts, config.TZ_OFFSET_S), _NAMES[lvl], msg)
     else:
         print("+%ds" % up, _NAMES[lvl], msg)
-    _ring[_head] = (up, ts, lvl, msg[:120])
+    _ring[_head] = (up, ts, lvl, msg[:160])
     _head = (_head + 1) % len(_ring)
     if _count < len(_ring):
         _count += 1

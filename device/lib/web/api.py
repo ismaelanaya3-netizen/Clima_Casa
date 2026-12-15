@@ -68,7 +68,8 @@ def status_dict():
     now_ms = clock.ms()
     ts = timeutil.now_unix()
     m = mem.snapshot()
-    m["stages"] = [{"stage": n, "gc_free": g, "idf_free": i} for n, g, i in mem.stages]
+    m["stages"] = [{"stage": n, "gc_free": g, "idf_free": i, "idf_largest": b, "gc_total": t}
+                   for n, g, i, b, t in mem.stages]
     ble = scanner.stats.as_dict()
     ble["paused"] = scanner.paused()
     ble["sensors"] = len(table)

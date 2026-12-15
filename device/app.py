@@ -43,10 +43,10 @@ def _led_pattern():
 def _status_line(channels, table):
     m = mem.snapshot()
     ts = timeutil.now_unix()
-    log.info("estado", "up %ds | hora %s | wifi %s %s | gc libre %d (mín %d) | idf bloque %d",
-             clock.uptime_s(),
-             timeutil.format_iso(ts, config.TZ_OFFSET_S) if ts else "sin hora",
-             wifi.state, wifi.ip() or "", m["gc_free"], m["gc_min_free"], m["idf_largest"])
+    log.info("estado", "up %ds | gc %d (mín %d) | idf %d, bloque %d (mín %d) | wifi %s | %s",
+             clock.uptime_s(), m["gc_free"], m["gc_min_free"], m["idf_free"],
+             m["idf_largest"], m["idf_min_free"], wifi.state,
+             timeutil.format_iso(ts, config.TZ_OFFSET_S) if ts else "sin hora")
     log.info("estado", scanner.summary())
     now = clock.ms()
     for s in table.values():
@@ -84,6 +84,7 @@ async def main():
     if secrets is None or not getattr(secrets, "WIFI_SSID", ""):
         log.error("wifi", "falta secrets.py con WIFI_SSID/WIFI_PASS (ver secrets_example.py)")
     else:
+        wifi.init()
         asyncio.create_task(wifi.task(secrets.WIFI_SSID, secrets.WIFI_PASS))
         asyncio.create_task(ntp.task())
     mem.stage("wifi")

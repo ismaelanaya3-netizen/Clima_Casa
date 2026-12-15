@@ -15,13 +15,17 @@ try:
 except ImportError:  # CPython
     esp32 = None
 
-stages = []         # [(etapa, gc_free, idf_free)] tomadas al arrancar
+stages = []         # [(etapa, gc_free, idf_free, idf_largest, gc_total)] al arrancar
 min_gc_free = None
 _critical = 0
 
 
 def idf():
-    """(libre, bloque_mayor, mínimo_histórico) del heap de datos de ESP-IDF."""
+    """(libre, bloque_mayor, mínimo_histórico) del heap de datos de ESP-IDF.
+
+    El mínimo es la SUMA de los mínimos de cada región, que pueden haber
+    ocurrido en momentos distintos: es una cota inferior (pesimista).
+    """
     if esp32 is None:
         return 0, 0, 0
     free = largest = low = 0
@@ -40,15 +44,17 @@ def snapshot():
     if min_gc_free is None or f < min_gc_free:
         min_gc_free = f
     i_free, i_big, i_min = idf()
-    return {"gc_free": f, "gc_alloc": gc.mem_alloc(), "gc_min_free": min_gc_free,
+    a = gc.mem_alloc()
+    # gc_total crece si MicroPython amplía su montón tomando memoria de ESP-IDF.
+    return {"gc_free": f, "gc_alloc": a, "gc_total": f + a, "gc_min_free": min_gc_free,
             "idf_free": i_free, "idf_largest": i_big, "idf_min_free": i_min}
 
 
 def stage(name):
     s = snapshot()
-    stages.append((name, s["gc_free"], s["idf_free"]))
-    log.info("mem", "tras %-9s gc libre %6d | idf libre %6d, bloque %6d",
-             name, s["gc_free"], s["idf_free"], s["idf_largest"])
+    stages.append((name, s["gc_free"], s["idf_free"], s["idf_largest"], s["gc_total"]))
+    log.info("mem", "tras %-8s gc %6d/%6d | idf %6d, bloque %6d",
+             name, s["gc_free"], s["gc_total"], s["idf_free"], s["idf_largest"])
 
 
 def check():
