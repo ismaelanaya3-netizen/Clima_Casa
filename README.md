@@ -20,7 +20,7 @@ El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 | M0 | Estructura MicroPython, `config.py`, modo seguro, `tools/deploy.py` | ✅ · ⏳ validar en tarjeta |
 | M1 | Sistema (WDT, LED, logs, memoria, motivo del reset), WiFi, NTP, escaneo BLE pasivo + parser BTHome + tabla por MAC, servidor asyncio, `/api/latest` v1, `/api/status`, página mínima | ✅ 32 pruebas en CPython · ⏳ validar con sensores |
 | M2 | PT100 / MAX31865: SPI hw modo 1 (con respaldo SoftSPI), one-shot asíncrono, doble lectura, fallas, IEC 60751, T/R/raw por serial; NTP con rotación de servidores | ✅ 46 pruebas (chip simulado) · ⏳ validar en tarjeta |
-| 3 | Agregador de 5 min, almacenamiento en flash (registro de 29 B, 100 días), precarga tras reinicio; **modo envío por reinicio** (esqueleto: prueba TLS a Google y Telegram); motivo del reinicio por RTC; recortes de RAM | ✅ 66 pruebas · ⏳ validar en tarjeta |
+| 3 | Agregador de 5 min, almacenamiento en flash (registro de 29 B, 100 días), precarga tras reinicio; **modo envío por reinicio** (esqueleto: prueba TLS a Google y Telegram); motivo del reinicio por RTC; recortes de RAM | ✅ 66 pruebas · ✅ validada en tarjeta (registros, modo envío 3/3 TLS verificado) |
 | 4 | API completa y dashboard | ⏳ |
 | 5 | Envíos reales (Apps Script y Telegram) dentro del modo envío; alertas con histéresis | ⏳ |
 | 6 | Documentación y robustez | ⏳ |
@@ -299,6 +299,20 @@ Condiciones de diseño y cómo se cumplen:
    de la ventana). No se vuelven a promediar; el primer anuncio real los reemplaza.
    Las PT100 se leen a los pocos segundos de arrancar.
 
+**Medición en la tarjeta (2026-12-15, `SYNC_TLS_VERIFY = True`)**: 3/3 conexiones
+OK, con los certificados verificados contra las CA de `device/certs/`. Modo envío
+completo en 10,5 s (tope 60 s).
+
+| Host | Tiempo | ESP-IDF libre antes | Bloque mayor antes | Mínimo después | Respuesta |
+|---|---|---|---|---|---|
+| (tras WiFi, 3,4 s) | — | 99.700 | 98.304 | — | — |
+| script.google.com | 2.461 ms | 99.176 | 94.208 | 54.432 | 302 |
+| script.googleusercontent.com | 1.546 ms | 99.116 | 61.440 | 47.848 | 302 |
+| api.telegram.org | 1.946 ms | 99.128 | 61.440 | 47.848 | 302 |
+
+Un handshake con verificación necesita unos 50 KB de ESP-IDF. En modo normal (BLE
+encendido) ESP-IDF tiene unos 10 KB; en el modo envío, unos 99 KB.
+
 Fase 3 (`SYNC_DRY_RUN = True`): el modo envío no envía datos; cuenta los pendientes
 y hace `HEAD /` por TLS a cada host de `SYNC_TEST_HOSTS`. `SYNC_ENABLED = False` por
 defecto: solo corre con `python tools/deploy.py sync`. Con `True`, corre cada hora.
@@ -413,5 +427,5 @@ y volver a desplegar. Mientras tanto se puede poner `SYNC_TLS_VERIFY = False`
 - [ ] MAC de cada LYWSD03MMC después del flasheo (en `device/config.py`).
 - [ ] Bot de Telegram (token y chat_id) y Google Sheet de destino.
 - [ ] Cuotas vigentes de Apps Script (fase 5).
-- [ ] Confirmar las cadenas TLS de Google y Telegram con `openssl s_client` desde el PC
-      (la sesión no puede: su proxy intercepta TLS).
+- [x] Cadenas TLS de Google y Telegram: verificadas en la tarjeta el 2026-12-15 con
+      `SYNC_TLS_VERIFY = True` (repetir con `openssl s_client` si algún día fallan).
