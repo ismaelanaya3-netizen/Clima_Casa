@@ -102,6 +102,31 @@ class Aggregator:
         self.samples += 1
         return out
 
+    # Ventana en curso ↔ texto, para guardarla en la memoria RTC antes de un
+    # reinicio PLANEADO (modo envío) y completarla al volver. Sin ';' ni '='.
+    def dump(self):
+        if self.window is None or not self.samples:
+            return None
+        j = lambda v: ",".join(str(x) for x in v)  # noqa: E731
+        return "%d/%d/%s/%s/%s/%s" % (self.window, self.samples, j(self.t_sum), j(self.t_n),
+                                      j(self.h_sum), j(self.h_n))
+
+    def load(self, text):
+        """Restaura lo de dump(). False (y no cambia nada) si no corresponde a
+        esta cantidad de canales o está dañado."""
+        try:
+            p = text.split("/")
+            v = [[int(x) for x in q.split(",")] if q else [] for q in p[2:]]
+            n = self.n_ble + self.n_rtd
+            if len(v) != 4 or [len(x) for x in v] != [n, n, self.n_ble, self.n_ble]:
+                return False
+            w, smp = int(p[0]), int(p[1])
+        except (ValueError, IndexError, AttributeError):
+            return False
+        self.window, self.samples = w, smp
+        self.t_sum, self.t_n, self.h_sum, self.h_n = v
+        return True
+
 
 def seed(ble, table, rec, n_rtd, at_ms):
     """Precarga la tabla BLE con el último registro guardado, para que la página

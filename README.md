@@ -326,6 +326,12 @@ y volver a desplegar. Mientras tanto se puede poner `SYNC_TLS_VERIFY = False`
   de `AGG_FRESH_S` (90 s), con la calibración aplicada. Al cerrar la ventana de 5
   min (alineada al reloj UTC) se guarda el **promedio** de cada canal. Sin hora
   válida no se guarda nada.
+- El reinicio del envío horario ocurre justo después de guardar el registro de
+  :55. La ventana :00 ya tiene una muestra: se guarda en la RTC (clave `ag`) y,
+  al volver al modo normal, se retoma (`store: ventana 10:00:00 retomada tras el
+  envío (1 muestras)`). Así ese registro no pierde lo medido antes del reinicio
+  ni queda sin dato si un sensor tarda en volver a anunciar. Tras un corte de
+  energía la RTC se borra y la ventana empieza de cero.
 - Registro de **29 B** (7 BLE + 2 PT100), little-endian: `uint32 ts` (inicio de la
   ventana, epoch Unix UTC); por canal BLE `int16 T` (centésimas de °C, −32768 = sin
   dato) y `uint8 H` (pasos de 0,5 %, 0xFF = sin dato); por PT100 `int16 T`.

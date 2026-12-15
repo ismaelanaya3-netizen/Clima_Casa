@@ -12,10 +12,11 @@ h2{font-size:15px;margin:14px 0 8px}.wrap{padding:0 16px 12px}
 .box{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 0 0 1px var(--ring)}
 #vent{display:flex;gap:10px;align-items:center;margin:10px 16px 0}#vent b{font-size:17px}
 .dot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--mute)}
-#cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;padding:12px 16px}
-.c{border-left:5px solid transparent}.c.stale{opacity:.55}.n{font-size:13px;color:var(--mute)}
+#cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));grid-auto-rows:1fr;gap:10px;padding:12px 16px 0}
+.c{border-left:5px solid transparent;display:flex;flex-direction:column}.c .tag{min-height:18px}.c .m:last-child{margin-top:auto}.c.stale{opacity:.55}.n{font-size:13px;color:var(--mute)}
 .t{font-size:32px;font-weight:600;margin:2px 0;font-variant-numeric:tabular-nums}.m{font-size:13px;color:var(--mute)}
-.tag{display:inline-flex;gap:5px;align-items:center;font-size:12px;font-weight:600;margin-top:4px}
+#empty{padding-top:8px}#empty summary{font-weight:500}
+.tag{display:flex;gap:5px;align-items:center;font-size:12px;font-weight:600;margin-top:4px}
 .ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px}
 .seg button,.chip,button.p{font:inherit;font-size:13px;border:1px solid var(--axis);background:var(--card);color:var(--ink);padding:5px 10px;cursor:pointer}
 .seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0}.seg button+button{border-left:0}
@@ -36,6 +37,7 @@ summary{cursor:pointer;font-weight:600;padding:4px 0}button.p{border-radius:8px;
 <header><h1>Clima Casa</h1><div id="st">Cargando…</div></header>
 <div id="vent" class="box"><span class="dot" id="vdot"></span><div><b id="vt">¿Ventilar ahora?</b><div class="m" id="vd"></div></div></div>
 <main id="cards"></main>
+<details class="wrap" id="empty" hidden><summary class="m" id="esum"></summary><div class="m" id="elist"></div></details>
 
 <section class="wrap"><div class="box">
   <h2 style="margin-top:0">Historial</h2>
@@ -75,7 +77,8 @@ const TH_LABEL={baby_amber:'Bebé: ámbar desde (°C)',baby_red:'Bebé: rojo sob
   alert_t_on:'Alerta T: activa en (°C)',alert_t_off:'Alerta T: libera en (°C)',alert_min_s:'Alerta T: tras (s)',
   alert_cooldown_s:'Entre avisos (s)',stale_alert_s:'Sensor sin datos (s)',bat_low:'Batería baja (%)'};
 let CH=null,ORDER=[],KIND={},NAME={},LAST=null,HIST=null,chart=null,range='24h',vr='t';
-let sel=new Set(JSON.parse(localStorage.ccSel||'null')||[]);
+// ccSel2: la selección guardada antes (ccSel) podía tener canales ya vacíos.
+let sel=new Set(JSON.parse(localStorage.ccSel2||'null')||[]);
 $('tok').value=localStorage.ccTok||'';
 
 const f=(v,d,u)=>v==null?'—':v.toFixed(d)+u;
@@ -90,10 +93,12 @@ function card(c,d){
   const e=el('div','box c');
   if(!c.ok)e.classList.add('stale');
   e.append(el('div','n',c.name),el('div','t',f(c.t,1,'°')));
+  // La fila de estado existe en TODAS las tarjetas (vacía si no aplica): así
+  // "Caliente" no empuja las líneas de abajo ni desalinea la fila.
   if(c.id===CH.baby&&c.t!=null){
     const th=CH.thresholds,st=c.t>th.baby_red?['bad','Caliente']:c.t>=th.baby_amber?['warn','Tibio']:['good','Fresco'];
     e.style.borderLeftColor=css('--'+st[0]);e.append(tag(st[0],st[1]));
-  }
+  }else e.append(el('div','tag'));
   if(KIND[c.id]==='ble'){let m='H '+f(c.h,0,'%');if(c.bat!=null)m+=' · 🔋'+c.bat+'%';e.append(el('div','m',m))}
   let m2=age(c.age_s);if(d!=null)m2+=' · Δext '+(d>0?'+':'')+d.toFixed(1)+'°';
   e.append(el('div','m',m2));
@@ -112,12 +117,19 @@ function vent(j){
 async function loadLatest(){
   try{
     const j=await (await fetch('/api/latest',{cache:'no-store'})).json();LAST=j;
-    const cards=$('cards');cards.replaceChildren();
-    for(const c of j.channels)cards.append(card(c,j.delta_ext[c.id]));
+    const cards=$('cards'),empty=[];cards.replaceChildren();
+    for(const c of sortCards(j.channels)){if(hasSensor(c.id))cards.append(card(c,j.delta_ext[c.id]));else empty.push(c.name)}
+    $('empty').hidden=!empty.length;$('esum').textContent='Canales sin sensor ('+empty.length+')';
+    $('elist').textContent=empty.join(' · ')+'. Se asignan en «Sensores sin asignar» o en Configuración.';
     vent(j);unassigned(j.unassigned);
     $('st').textContent='Actualizado '+(j.ts?fmt(j.ts,{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'— sin hora (NTP)');
   }catch(e){$('st').textContent='Sin conexión con el gateway'}
 }
+// Un BLE sin MAC no tiene sensor: no va en tarjetas, chips ni selección por defecto.
+const hasSensor=id=>KIND[id]!=='ble'||!!(CH.channels[id]&&CH.channels[id].mac);
+// Orden: BABY_ID, BLE con datos, BLE asignados sin datos, PT100 (en cada grupo, el de config.CHANNELS).
+function sortCards(list){const g=c=>c.id===CH.baby?0:KIND[c.id]==='ble'?(c.t!=null?1:2):3;
+  return list.map((c,i)=>[g(c),i,c]).sort((a,b)=>a[0]-b[0]||a[1]-b[1]).map(x=>x[2])}
 function unassigned(list){
   const ut=$('ut');ut.replaceChildren();
   for(const u of list){const tr=el('tr'),td=el('td');td.append(el('code',null,u.mac),el('br'));
@@ -133,10 +145,10 @@ function unassigned(list){
 function chips(){
   const box=$('chips');box.replaceChildren();
   for(const id of ORDER){
-    if(vr==='h'&&KIND[id]!=='ble')continue;
+    if((vr==='h'&&KIND[id]!=='ble')||!hasSensor(id))continue;
     const b=el('button','chip'),i=el('i');i.style.background=color(id);b.append(i,NAME[id]);
     b.setAttribute('aria-pressed',sel.has(id));
-    b.onclick=()=>{sel.has(id)?sel.delete(id):sel.add(id);localStorage.ccSel=JSON.stringify([...sel]);chips();loadHistory()};
+    b.onclick=()=>{sel.has(id)?sel.delete(id):sel.add(id);localStorage.ccSel2=JSON.stringify([...sel]);chips();loadHistory()};
     box.append(b);
   }
 }
@@ -144,7 +156,7 @@ const crosshair={id:'xh',afterDraw(c){const a=c.tooltip&&c.tooltip.getActiveElem
   const x=a[0].element.x,y=c.chartArea,g=c.ctx;g.save();g.strokeStyle=css('--axis');g.lineWidth=1;g.beginPath();g.moveTo(x,y.top);g.lineTo(x,y.bottom);g.stroke();g.restore()}};
 async function loadHistory(){
   if(!CH)return;
-  const ids=ORDER.filter(id=>sel.has(id)&&(vr==='t'||KIND[id]==='ble'));
+  const ids=ORDER.filter(id=>sel.has(id)&&hasSensor(id)&&(vr==='t'||KIND[id]==='ble'));
   if(!ids.length){HIST=null;draw();$('hmsg').textContent='Elige uno o más canales.';return}
   const now=Math.floor(Date.now()/1000),span=range==='24h'?86400:7*86400,step=range==='24h'?300:1800;
   $('hmsg').textContent='Cargando…';
@@ -155,14 +167,24 @@ async function loadHistory(){
   }catch(e){HIST=null;$('hmsg').textContent='No se pudo cargar el historial: '+e.message}
   draw();
 }
+// Rango físico creíble por tipo de canal. Lo de afuera NO se grafica (queda
+// como corte) y no cuenta para la escala Y: un cable suelto de una PT100 o un
+// valor viejo no deben aplastar el resto de la gráfica. Ver docs/API.md.
+const OK_RANGE={ble:[0,60],rtd:[-5,95],h:[0,100]};
+const okRange=id=>vr==='h'?OK_RANGE.h:OK_RANGE[KIND[id]]||OK_RANGE.rtd;
 function draw(){
-  const tbl=$('tbl');tbl.replaceChildren();
+  const tbl=$('tbl');tbl.replaceChildren();const bad={};
   if(!window.Chart){$('hmsg').textContent='Sin gráficas: no cargó Chart.js (¿el teléfono tiene internet?). Ver tabla.';}
   const ds=[];
   if(HIST){HIST.cols.forEach((c,k)=>{const [id,v]=c.split('.');if(v!==vr)return;const pts=[];let prev=null;
-    for(const r of HIST.rows){if(prev!=null&&r[0]-prev>1.5*HIST.step)pts.push({x:prev+HIST.step,y:null});pts.push({x:r[0],y:r[k+1]});prev=r[0]}
+    for(const r of HIST.rows){if(prev!=null&&r[0]-prev>1.5*HIST.step)pts.push({x:prev+HIST.step,y:null});
+      let y=r[k+1];const lim=okRange(id);if(y!=null&&(y<lim[0]||y>lim[1])){bad[id]=(bad[id]||0)+1;y=null}
+      pts.push({x:r[0],y});prev=r[0]}
     ds.push({label:NAME[id]||id,data:pts,borderColor:color(id),backgroundColor:color(id),borderWidth:2,pointRadius:0,pointHoverRadius:4,
              pointHoverBorderColor:css('--card'),pointHoverBorderWidth:2,spanGaps:false,borderJoinStyle:'round',borderCapStyle:'round'})})}
+  const nb=Object.keys(bad);
+  if(HIST&&HIST.rows.length)$('hmsg').textContent=nb.length?'Se ocultaron valores fuera de rango: '+
+    nb.map(id=>NAME[id]+' ('+bad[id]+' '+(bad[id]>1?'intervalos':'intervalo')+', válido '+okRange(id).join(' a ')+(vr==='t'?' °C':' %')+')').join(', ')+'.':'';
   if($('tv').open)table(ds);
   if(!window.Chart)return;
   const unit=vr==='t'?'°':'%',now=Date.now()/1000,span=range==='24h'?86400:7*86400;
@@ -170,7 +192,7 @@ function draw(){
     scales:{x:{type:'linear',min:now-span,max:now,grid:{color:css('--grid')},border:{color:css('--axis')},
       afterBuildTicks:ax=>{ax.ticks=niceTicks(ax.min,ax.max)},
       ticks:{color:css('--mute'),maxRotation:0,autoSkip:false,callback:v=>range==='24h'?fmt(v,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):fmt(v,{weekday:'short',day:'numeric'})}},
-      y:{grid:{color:css('--grid')},border:{display:false},ticks:{color:css('--mute'),callback:v=>v+unit}}},
+      y:{grace:'5%',grid:{color:css('--grid')},border:{display:false},ticks:{color:css('--mute'),callback:v=>v+unit}}},
     plugins:{legend:{display:false},tooltip:{callbacks:{title:it=>fmt(it[0].parsed.x,{weekday:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),
       label:it=>' '+it.dataset.label+': '+(it.parsed.y==null?'—':it.parsed.y.toFixed(vr==='t'?1:0)+unit)}}}};
   // título del tooltip con hora de 24 h, igual que el eje
@@ -224,7 +246,8 @@ $('save').onclick=()=>{
 function setChannels(j){
   CH=j;ORDER=j.list.map(c=>c.id);KIND={};NAME={};
   for(const c of j.list){KIND[c.id]=c.kind;NAME[c.id]=j.channels[c.id].name}
-  if(!sel.size)sel=new Set([j.baby,j.exterior,ORDER.find(id=>KIND[id]==='rtd'&&id!==j.exterior)].filter(Boolean));
+  for(const id of [...sel])if(!KIND[id]||!hasSensor(id))sel.delete(id);   // canal borrado o sin MAC
+  if(!sel.size)sel=new Set(ORDER.filter(id=>id===j.baby||id===j.exterior||(KIND[id]==='ble'&&hasSensor(id))));
   cfgForm();chips();
 }
 async function init(){

@@ -11,6 +11,8 @@
 #          de intentar nada, para no quedar atrapado en ese modo)
 #   lu     epoch Unix del último envío urgente (límite de frecuencia)
 #   sr     motivo pedido para el envío (hourly, urgent, manual)
+#   ag     ventana de 5 min en curso al pedir el modo envío (Aggregator.dump);
+#          app.py la retoma y la borra al volver al modo normal
 try:
     import machine
 except ImportError:  # CPython (pruebas)

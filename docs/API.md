@@ -76,11 +76,19 @@ cuerpo JSON de hasta 2 KB, cambios parciales:
 - Recuadro **«¿Ventilar ahora?»**: compara el exterior con el canal `BABY_ID` (o,
   sin ella, el promedio de los sensores BLE con dato). «Sí» si afuera está al menos
   `vent_margin` (0,5 °C) más fresco.
-- Tarjetas por canal: T, H, batería, antigüedad, Δ con el exterior. La del canal
-  `BABY_ID` (hoy `hab_principal`, la cuna)
+- Tarjetas, todas de la misma altura, en este orden: el canal `BABY_ID` (hoy
+  `hab_principal`, la cuna), los BLE con dato, los BLE asignados sin dato y las
+  PT100. Muestran T, H, batería, antigüedad y Δ con el exterior. La de `BABY_ID`
   lleva color y texto (Fresco < 24 °C ≤ Tibio ≤ 26 °C < Caliente, editables).
+  Los BLE **sin MAC** no tienen tarjeta ni botón en la gráfica: quedan en la fila
+  plegada «Canales sin sensor».
 - Historial 24 h / 7 días, temperatura o humedad, canales a elección (los botones
-  son la leyenda; el color sigue al canal). Cursor con valores al pasar el dedo, y
+  son la leyenda; el color sigue al canal). Por defecto: `BABY_ID`, los BLE con MAC
+  y el exterior (la elección se recuerda en el navegador).
+- Valores fuera del rango físico creíble **no se grafican** (quedan como corte) ni
+  cuentan para la escala Y; un aviso sobre la gráfica dice cuántos intervalos se
+  ocultaron y de qué canal. Rangos: BLE 0 a 60 °C, PT100 −5 a 95 °C, humedad 0 a
+  100 %. Los datos guardados no cambian: `/api/history` los entrega tal cual. Cursor con valores al pasar el dedo, y
   «Ver tabla» con los mismos datos. Chart.js 4.4.1 se carga desde la CDN de
   jsDelivr: sin internet en el teléfono quedan las tarjetas y la tabla.
 - Sensores sin asignar: «Asignar» guarda la MAC en el canal elegido (con token).

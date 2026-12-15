@@ -23,7 +23,7 @@ from rtd import manager as rtd
 from storage import record
 from storage.store import Store
 from sync import trigger
-from system import health, led, log, ntp, wifi
+from system import health, led, log, ntp, rtcstate, wifi
 from web import api, server
 
 try:
@@ -92,8 +92,35 @@ def _seed(ble, table, store, n_rtd):
         log.info("store", "%d sensores BLE precargados del último registro (hace %d s)", n, age)
 
 
+def _resume(agg):
+    """Retoma la ventana que el reinicio de envío dejó en la RTC (clave ag).
+    Sin esto el registro de esa ventana perdía las muestras previas al reset y,
+    si un sensor no volvía a anunciar a tiempo, quedaba sin dato (corte en la
+    gráfica cada hora)."""
+    text = rtcstate.read().get("ag")
+    if not text:
+        return
+    rtcstate.update(ag=None)           # una sola vez, aunque falle lo demás
+    now = timeutil.now_unix()
+    if not now or not agg.load(text):
+        log.warn("store", "ventana guardada antes del envío descartada (no coincide)")
+        return
+    age = now - agg.window
+    if age < 0 or age >= 2 * config.AGG_WINDOW_S:
+        agg.window = None              # demasiado vieja: se descarta
+        agg.samples = 0
+        log.warn("store", "ventana guardada antes del envío descartada (hace %d s)", age)
+        return
+    log.info("store", "ventana %s retomada tras el envío (%d muestras)",
+             timeutil.format_hms(agg.window, config.TZ_OFFSET_S), agg.samples)
+
+
 async def _store_task(ble, rtd_chs, table, samples, store):
     agg = aggregate.Aggregator(len(ble), len(rtd_chs), config.AGG_WINDOW_S)
+    try:
+        _resume(agg)
+    except Exception as e:  # noqa: BLE001 — nunca impide guardar
+        log.error("store", "no se pudo retomar la ventana: %r", e)
     fresh_ms = config.AGG_FRESH_S * 1000
     while True:
         await asyncio.sleep(config.AGG_SAMPLE_S)
@@ -112,7 +139,7 @@ async def _store_task(ble, rtd_chs, table, samples, store):
             continue
         finally:
             health.feed()
-        trigger.after_record(record.ts_of(rec))
+        trigger.after_record(record.ts_of(rec), agg)
 
 
 async def main():

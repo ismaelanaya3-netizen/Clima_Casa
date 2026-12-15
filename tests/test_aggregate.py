@@ -76,6 +76,31 @@ class TestAggregator(unittest.TestCase):
         self.assertFalse(s.seeded)
         self.assertFalse(table.seed(MAC, 1, 1, 1))     # no pisa datos reales
 
+    def test_dump_load_continues_window(self):
+        """El reinicio de envío no cambia el registro: dump antes, load después."""
+        ref = aggregate.Aggregator(2, 1, 300)
+        a = aggregate.Aggregator(2, 1, 300)
+        self.assertIsNone(a.dump())                       # sin ventana: nada que guardar
+        for agg in (ref, a):
+            agg.add(W0 + 5, [2000, None], [5000, None], [-2412])
+        text = a.dump()
+        self.assertNotIn(";", text)
+        self.assertNotIn("=", text)
+        b = aggregate.Aggregator(2, 1, 300)               # "tras el reinicio"
+        self.assertTrue(b.load(text))
+        for agg in (ref, b):
+            agg.add(W0 + 95, [None, None], [None, None], [-2400])
+        self.assertEqual(ref.add(W0 + 305, [0, 0], [0, 0], [0]),
+                         b.add(W0 + 305, [0, 0], [0, 0], [0]))
+
+    def test_load_rejects_other_layout(self):
+        a = aggregate.Aggregator(2, 1, 300)
+        a.add(W0, [1, 2], [3, 4], [5])
+        b = aggregate.Aggregator(3, 1, 300)
+        for bad in (a.dump(), "", "x/y", "1/2/3", None):
+            self.assertFalse(b.load(bad))
+        self.assertIsNone(b.window)
+
 
 if __name__ == "__main__":
     unittest.main()

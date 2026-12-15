@@ -184,6 +184,29 @@ Rref de las librerías queda **descartada**. La diferencia de ~1,1–1,3 °C ent
 sondas es real (sonda o ubicación): se mide con las dos juntas y se corrige con
 un offset por canal en la calibración, no en el driver.
 
+### Una serie cae a −30 °C (o a otro valor imposible)
+
+Observado el 2026-12-15 entre ~14:00 y ~16:00. No es un centinela (un dato
+faltante se guarda como `-32768` y la API lo entrega como `null`; si se colara
+como número sería −327,68 °C, no −30) ni una mezcla de posiciones: el cambio de
+canales de ese día solo renombró y asignó MAC, sin cambiar el orden ni la cantidad
+(7 BLE + 2 PT100), así que cada posición del registro siguió siendo el mismo canal.
+Antes de las 16:04 ningún BLE tenía MAC: esas posiciones estaban vacías, de modo
+que la serie solo puede ser una **PT100**.
+
+Una PT100 a −30 °C mide ≈ 88,2 Ω (raw ≈ 6723): dentro del rango válido
+(`RTD_MIN_VALID_C` = −40), por eso se guardó. En 3 hilos, un hilo de compensación
+flojo o un borne mal apretado mientras se manipula el cableado da justo eso: una
+lectura baja y estable que el MAX31865 no marca como falla. Para confirmarlo:
+
+```
+http://<ip>/api/history?ch=rtd_culata,rtd_exterior&from=<epoch 13:30>&to=<epoch 16:30>&step=300
+```
+
+y en el log, las líneas `[rtd] … R=… raw=…` de esa hora. Si el valor es plano y R
+≈ 88 Ω, fue el cableado. El dashboard ya no dibuja esos puntos (ver
+[API → Dashboard](API.md#dashboard)).
+
 ### PT100 al arrancar
 
 Observado el 2026-12-15: tras algunos reinicios, el exterior arrancó ~1–2 °C más alto

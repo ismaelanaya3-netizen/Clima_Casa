@@ -42,17 +42,22 @@ def load_last():
 
 
 def _go(reason, **extra):
+    extra = {k: v for k, v in extra.items() if v is not None}
     log.warn("sync", "reinicio en modo envío (%s)", reason)
     health.restart("sync_req", sync=1, sr=reason, **extra)
 
 
-def after_record(rec_ts):
-    """Llamar tras guardar cada registro. Reinicia en modo envío si toca."""
+def after_record(rec_ts, agg=None):
+    """Llamar tras guardar cada registro. Reinicia en modo envío si toca.
+
+    agg: el agregador. Su ventana en curso (las muestras tomadas desde el
+    cierre del registro) se guarda en la RTC (clave ag) y app.py la retoma al
+    volver: el reinicio no deja ese registro con menos muestras ni sin dato."""
     if not config.SYNC_ENABLED or not wifi.connected():
         return False
     if (rec_ts + config.AGG_WINDOW_S) % config.SYNC_EVERY_S:
         return False
-    _go("hourly")
+    _go("hourly", ag=agg.dump() if agg is not None else None)
     return True
 
 
