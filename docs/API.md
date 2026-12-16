@@ -142,6 +142,13 @@ ESP-IDF libre ≥ `HTTP_IDF_FLOOR` (6144) + 2×trozo, si no espera hasta
 >60 s → reinicia el servidor; 2 min sin servir con clientes esperando → reinicia el
 servidor y, si se repite sin servir nada, `machine.reset()` con `why=web_hung`.
 
+`/api/status` → `console`: `rx` y `ctrl_c`, bytes recibidos por la UART del REPL
+desde el arranque (la app los ignora; con el USB desconectado indican RX0
+flotando). `boot_events`: últimas 20 líneas de `/events.txt` (persistente):
+`{ts, up, kind, detail}` con `kind` = `safe`, `safe_timeout`, `kbd`, `uart_rx`,
+`uart_rx_boot`, `uart_safe`, `uart_sync` (ver TROUBLESHOOTING → Caída sin USB).
+`reset.app` puede ser además `kbd`, `main_err`, `safe_timeout`, `web_hung`.
+
 `/api/latest` (campo nuevo, compatible v1): un canal lleva `"suspect": true` cuando
 la última lectura de temperatura fue un salto brusco rechazado (más de `JUMP_C`
 °C — 3 — respecto de la anterior). El valor mostrado es el último aceptado y el

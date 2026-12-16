@@ -5,7 +5,7 @@
 
 Primero, el diagnóstico rápido:
 
-- **Serial** (`python tools/deploy.py logs`, sin Ctrl-C): al arrancar imprime el
+- **Serial** (`python tools/deploy.py logs`): al arrancar imprime el
   motivo del reset (`reinicio: hw=… app=…`), la memoria tras cada etapa
   (`mem: tras …`), el WiFi y la hora NTP. Cada minuto imprime las líneas `estado`
   (memoria, WiFi, BLE y una por sensor).
@@ -139,16 +139,17 @@ Pruebas pendientes (cuando se quiera recuperar el flasheo por USB):
 ### Cómo recuperar acceso si el programa se cuelga
 
 Sin download mode, el REPL es la **única** vía de acceso. El watchdog de ESP32 no
-se detiene con Ctrl-C ni con soft reboot (Ctrl-D): solo un reset de hardware lo apaga.
+se detiene con soft reboot (Ctrl-D): solo un reset de hardware lo apaga. Desde
+0.5.6 Ctrl-C no detiene la app (ver «Caída sin USB» más abajo).
 
-1. `python tools/deploy.py safe` (crea `/safemode` y hace `machine.reset()`).
+1. `python tools/deploy.py safe` (envía la orden por el serial: la app crea
+   `/safemode` y hace `machine.reset()`).
 2. Si eso no responde: mantener **BOOT** presionado, pulsar **EN**, soltar BOOT
    a los ~3 s. `main.py` ve el botón y no arranca la app ni el WDT.
 3. Ya en modo seguro, el REPL queda libre para Thonny o `mpremote`. Para volver:
-   `python tools/deploy.py run`.
-
-⚠ Si se pulsa Ctrl-C con la app corriendo, el REPL responde pero el WDT sigue
-activo: la tarjeta se reinicia sola a los 90 s.
+   `python tools/deploy.py run`. Si nadie se conecta, vuelve solo a los 10 min;
+   para trabajar más tiempo a mano: `from system import safemode; safemode.hold()`
+   (30 min más; se puede repetir).
 
 ## PT100 / MAX31865
 
@@ -372,3 +373,49 @@ seguidas en el nuevo nivel lo confirman (`nuevo nivel … confirmado`); tras 5 m
 lecturas válidas la referencia se reinicia. Saltos frecuentes en una PT100 →
 revisar cableado/conector (R fuera de lo esperado); en un BLE → sensor junto a una
 fuente de calor o corriente de aire.
+
+## Caída sin USB: LED fijo, sin WiFi, el WDT no la recupera (hasta 0.5.5)
+
+Causa: sin el adaptador USB-serial alimentado, RX0 (GPIO3) queda flotando y
+entra basura por la UART del REPL. Un byte 0x03 era Ctrl-C:
+
+1. con la app corriendo → `KeyboardInterrupt`, la app se detiene (LED congelado,
+   web y WiFi muertos); el WDT reinicia a los 90 s;
+2. en la ventana de 2 s de `main.py` → otro 0x03 mata `main.py` antes de arrancar
+   la app: queda el REPL **sin app y sin WDT, para siempre**. El LED (GPIO15, con
+   pull-up interno tras el reset) queda **fijo**. Al conectar el USB y abrir el
+   puerto se reinicia y el estado se pierde.
+
+Desde 0.5.6:
+
+- `micropython.kbd_intr(-1)` en `boot.py` y en la primera línea de `main.py`:
+  ningún byte de la UART detiene la app. La tarea `system/console.py` vacía stdin
+  y cuenta lo recibido: `/api/status` → `console` = `{rx, ctrl_c}`. Con USB
+  desconectado, `rx` > 0 confirma RX0 flotando (la pull-up de 10 kΩ a 3,3 V lo
+  corrige). La primera vez por arranque se anota `uart_rx` en `/events.txt`.
+- Modo seguro solo por **BOOT**, **/safemode** o la orden exacta de `deploy.py`
+  (17 bytes, `#clima:safe:…#`; el ruido no la forma). Vuelve solo al modo normal a
+  los **10 min** (`safe_timeout` en `/events.txt` y `reset.app`). El plazo vive en
+  la RTC: un Ctrl-D o el soft reset de mpremote no lo alargan.
+- `main.py` nunca termina en el REPL salvo en modo seguro: un error o un
+  `KeyboardInterrupt` inesperado → `/lasterror.txt`, evento y `machine.reset()` a
+  los 10 s (`reset.app` = `kbd`, `crash` o `main_err`).
+
+`/events.txt` (`/api/status` → `boot_events`, o `deploy.py lasterror`), últimas
+20 líneas: `safe` (entrada a modo seguro y motivo), `safe_timeout`, `kbd`,
+`uart_rx` / `uart_rx_boot` (bytes recibidos sin pedirlos), `uart_safe` /
+`uart_sync` (órdenes de deploy.py). `ts` es null si la tarjeta no tenía hora
+(tras un encendido); `up` = segundos desde el arranque.
+
+## LED de estado (GPIO15)
+
+| LED | Estado |
+|---|---|
+| fijo ~1–3 s tras el reset | arranque: ROM/`boot.py` (pull-up de GPIO15) y ventana de 2 s de `main.py` (aquí se lee BOOT) |
+| apagado ~5–20 s | la app arranca (WiFi, BLE, web) |
+| lento 0,5 s / 0,5 s | app sin WiFi |
+| doble destello cada ~2 s | app con WiFi, esperando hora NTP |
+| destello corto cada 3 s | app OK |
+| apagado ≤ 60 s | modo envío (sync), luego reinicio |
+| triple destello cada 2 s | modo seguro (vuelve solo a la app a los 10 min) |
+| **fijo o apagado sin cambiar > 1 min** | código detenido: cuelgue (el WDT lo corta en ≤ 90 s) o REPL sin app (no debería pasar desde 0.5.6) |

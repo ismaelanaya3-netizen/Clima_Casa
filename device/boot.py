@@ -1,6 +1,13 @@
-# boot.py — Se ejecuta antes de main.py. Intencionalmente mínimo: cualquier
+# boot.py — Se ejecuta antes de main.py (y en CADA soft reset, también el que
+# hace mpremote al entrar al raw REPL). Intencionalmente mínimo: cualquier
 # error aquí dejaría la tarjeta sin aplicación, y sin download mode el REPL es
 # la única vía de acceso. La lógica de arranque está en main.py.
+import micropython
+
+# Ctrl-C desactivado desde el arranque (ruido en RX0 sin USB; ver main.py).
+# El REPL/raw REPL lo reactiva por su cuenta al ejecutar cada orden.
+micropython.kbd_intr(-1)
+
 import gc
 
 gc.collect()
@@ -10,5 +17,17 @@ gc.collect()
 # ESP-IDF que no devuelve. app.py reaplica config.GC_THRESHOLD_BYTES.
 try:
     gc.threshold(8192)
+except Exception:
+    pass
+
+# Modo seguro en curso (plazo sd= en la RTC): un soft reset borró su Timer;
+# se recrea con el mismo plazo para que la vuelta automática siga en pie.
+try:
+    import machine
+
+    if b"sd=" in bytes(machine.RTC().memory()):
+        from system import safemode
+
+        safemode.rearm()
 except Exception:
     pass

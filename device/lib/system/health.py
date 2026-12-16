@@ -46,7 +46,8 @@ for _name in ("PWRON_RESET", "HARD_RESET", "WDT_RESET", "DEEPSLEEP_RESET", "SOFT
 
 hw = "unknown"
 app = "none"
-_UNEXPECTED = ("mem_low", "crash", "sync_crash", "hard?", "wdt")
+_UNEXPECTED = ("mem_low", "crash", "sync_crash", "hard?", "wdt", "kbd", "main_err", "safe_timeout",
+               "web_hung")
 
 
 def begin():

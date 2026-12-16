@@ -1,0 +1,180 @@
+# Pruebas de la UART del REPL (órdenes de deploy.py), la bitácora en flash y el
+# modo seguro con vuelta automática.
+import os
+import sys
+import tempfile
+import time
+import unittest
+
+import _path  # noqa: F401
+import tests_stubs
+
+tests_stubs.install()
+import machine  # noqa: E402 — stub
+
+from system import console, events, rtcstate  # noqa: E402
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+import deploy  # noqa: E402
+
+
+def feed(m, data):
+    return [r for r in (m.byte(b) for b in data) if r]
+
+
+class TestMatcher(unittest.TestCase):
+    def test_tokens_match_deploy(self):
+        self.assertEqual(console.TOKEN_SAFE, deploy.TOKEN_SAFE)
+        self.assertEqual(console.TOKEN_SYNC, deploy.TOKEN_SYNC)
+
+    def test_ctrl_c_and_noise_do_nothing(self):
+        m = console.Matcher()
+        noise = bytes(range(256)) * 20 + b"\x03" * 50 + b"\x04\x01\x02"
+        self.assertEqual(feed(m, noise), [])
+        self.assertEqual(m.ctrl_c, 20 + 50)
+        self.assertEqual(m.rx, len(noise))
+
+    def test_token_found_inside_noise(self):
+        m = console.Matcher()
+        got = feed(m, b"\x03##cl\x00#clima:s" + b"\r" + console.TOKEN_SAFE + b"\r>>>")
+        self.assertEqual(got, ["safe"])
+        self.assertEqual(feed(m, b"xx#clima:sync:9d4" + b"e#"), ["sync"])
+
+    def test_partial_or_altered_token_ignored(self):
+        m = console.Matcher()
+        self.assertEqual(feed(m, console.TOKEN_SAFE[:-1] + b"\x03" + console.TOKEN_SAFE[1:]), [])
+
+
+class TestEvents(unittest.TestCase):
+    def setUp(self):
+        self.path = os.path.join(tempfile.mkdtemp(), "events.txt")
+
+    def test_ring_keeps_last(self):
+        for i in range(25):
+            events.add("safe", "motivo %d" % i, path=self.path, keep=20)
+        ev = events.recent(self.path)
+        self.assertEqual(len(ev), 20)
+        self.assertEqual(ev[0]["detail"], "motivo 5")
+        self.assertEqual(ev[-1]["kind"], "safe")
+        self.assertGreater(ev[-1]["ts"], 1600000000)
+
+    def test_tolerates_truncated_lines(self):
+        with open(self.path, "w") as f:
+            f.write("1700000000 12 safe botón BOOT presionado\nbasura\n17000")
+        ev = events.recent(self.path)
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(ev[0]["detail"], "botón BOOT presionado")
+        events.add("kbd", "x\ny", path=self.path)
+        self.assertEqual(events.recent(self.path)[-1]["detail"], "x y")
+
+
+class _RTC:
+    mem = b""
+
+    def memory(self, data=None):
+        if data is None:
+            return _RTC.mem
+        _RTC.mem = bytes(data)
+
+
+class _Timer:
+    live = []
+
+    def __init__(self, n):
+        self.cb = None
+
+    def init(self, period, mode, callback):
+        self.cb = callback
+        _Timer.live.append(self)
+
+    def deinit(self):
+        _Timer.live.remove(self)
+
+
+class _Pin:
+    OUT = 1
+
+    def __init__(self, *a):
+        self.v = None
+
+    def value(self, v):
+        self.v = v
+
+
+class _Reset(Exception):
+    pass
+
+
+def _reset():
+    raise _Reset()
+
+
+class TestSafeMode(unittest.TestCase):
+    def setUp(self):
+        machine.RTC, machine.Timer, machine.Pin = _RTC, _Timer, _Pin
+        machine.Timer.PERIODIC = 1
+        machine.reset = _reset
+        if not hasattr(time, "sleep_ms"):
+            time.sleep_ms = lambda ms: None
+        _RTC.mem = b""
+        _Timer.live = []
+        from system import safemode
+
+        self.sm = safemode
+        safemode._tim = None
+        safemode._step = 0
+        self.ev = []
+        self._add = events.add
+        self.addCleanup(setattr, events, "add", self._add)
+        events.add = lambda kind, detail="", **k: self.ev.append((kind, detail))
+        self.now = [1700000000]
+        safemode._now = lambda: self.now[0]
+        safemode.FLAG = os.path.join(tempfile.mkdtemp(), "safemode")
+        open(safemode.FLAG, "w").close()
+
+    def tick(self, n=10):
+        for _ in range(n):
+            _Timer.live[0].cb(None)
+
+    def test_returns_to_normal_after_10_min(self):
+        self.assertEqual(self.sm.start("existe /safemode"), 600)
+        self.assertEqual(self.ev, [("safe", "existe /safemode")])
+        self.now[0] += 599
+        self.tick()
+        self.now[0] += 1
+        with self.assertRaises(_Reset):
+            self.tick()
+        self.assertFalse(os.path.exists(self.sm.FLAG))
+        st = rtcstate.read()
+        self.assertEqual(st.get("why"), "safe_timeout")
+        self.assertNotIn("sd", st)
+        self.assertEqual(self.ev[-1][0], "safe_timeout")
+
+    def test_soft_reset_keeps_deadline(self):
+        self.sm.start("botón BOOT presionado")
+        self.now[0] += 400
+        _Timer.live = []          # soft reset: los Timer desaparecen
+        self.sm._tim = None
+        self.sm.rearm()           # boot.py
+        self.assertEqual(self.sm.start("existe /safemode"), 200)   # main.py otra vez
+        self.assertEqual(len(self.ev), 1)                           # una sola entrada anotada
+
+    def test_hold_extends(self):
+        self.sm.start("orden de tools/deploy.py")
+        self.now[0] += 500
+        self.sm.hold()
+        self.now[0] += 1000
+        self.tick()
+        self.assertEqual(self.sm.remaining(), 800)
+
+    def test_stop_clears(self):
+        self.sm.start("x")
+        self.sm.stop()
+        self.assertEqual(_Timer.live, [])
+        self.assertIsNone(self.sm.deadline())
+        self.sm.rearm()
+        self.assertEqual(_Timer.live, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,12 +2,17 @@
 """deploy.py — Sube el firmware MicroPython de Clima Casa a la tarjeta por el REPL.
 
 Esta tarjeta NO tiene download mode: el REPL es la única vía para cambiar el
-código, y el watchdog de hardware (90 s) NO se detiene con Ctrl-C ni con soft
-reboot. Por eso cada despliegue sigue esta secuencia:
+código, y el watchdog de hardware (90 s) NO se detiene con soft reboot.
+Desde 0.5.6 la app desactiva Ctrl-C (ruido en RX0 sin USB): para detenerla se
+le envía por el serial una ORDEN de 17 bytes (TOKEN_SAFE, ver
+device/lib/system/console.py). Cada despliegue sigue esta secuencia:
 
-  1. interrumpe la app, crea /safemode y hace machine.reset() (reset de
-     hardware: apaga el WDT; un soft reset NO lo apaga);
-  2. espera el arranque en modo seguro (main.py no inicia la app ni el WDT);
+  1. envía la orden: la app crea /safemode y hace machine.reset() (reset de
+     hardware: apaga el WDT). Si la tarjeta ya está en el REPL o tiene un
+     firmware anterior, se usa el camino viejo (Ctrl-C + /safemode + reset);
+  2. espera el arranque en modo seguro (main.py no inicia la app ni el WDT) y
+     llama a safemode.hold(): el modo seguro volvería solo al normal a los
+     10 min; con hold() el plazo pasa a 30 min;
   3. copia los archivos (lib/ y app.py precompilados a .mpy con mpy-cross 1.22,
      www/ comprimido con gzip) y borra la variante .py/.mpy que sobre;
   4. borra /safemode y hace machine.reset(): arranca la app nueva.
@@ -18,7 +23,8 @@ Uso (desde la raíz del repo):
   python tools/deploy.py safe         solo entra a modo seguro (REPL libre)
   python tools/deploy.py run          sale del modo seguro y arranca la app
   python tools/deploy.py logs         monitor serial sin interrumpir (Ctrl-] sale)
-  python tools/deploy.py lasterror    muestra /lasterror.txt
+  python tools/deploy.py lasterror    muestra /lasterror.txt y /events.txt
+                                      (pasa por modo seguro y vuelve a la app)
   python tools/deploy.py memprofile   RAM que ocupa cada módulo al importarse
                                       (en modo seguro; al final arranca la app)
   python tools/deploy.py sync         reinicia en MODO ENVÍO ahora (sin BLE ni web)
@@ -62,6 +68,10 @@ RESET_CODE = ("import time, machine; machine.RTC().memory(b'why=deploy');"
               " time.sleep_ms(100); machine.reset()")
 SYNC_CODE = ("import time, machine; machine.RTC().memory(b'why=sync_req;sync=1;sr=manual');"
              " time.sleep_ms(100); machine.reset()")
+# Órdenes por la UART (iguales a device/lib/system/console.py; lo comprueba
+# tests/test_console.py). Empiezan con "#": en el REPL son un comentario.
+TOKEN_SAFE = b"#clima:safe:9d4e#"
+TOKEN_SYNC = b"#clima:sync:9d4e#"
 SAFE_ON = "f=open('/safemode','w'); f.write('deploy'); f.close()"
 SAFE_OFF = "import os\ntry:\n os.remove('/safemode')\nexcept OSError:\n pass"
 
@@ -87,13 +97,47 @@ def hard_reset(port):
     mpremote(port, "exec", "--no-follow", RESET_CODE, check=False, quiet=True)
 
 
+# En modo seguro: alargar el plazo de vuelta automática (si el firmware lo tiene).
+PROBE = ("try:\n from system import safemode\n safemode.hold()\nexcept ImportError:\n pass\n"
+         "import os; print('SAFE' if 'safemode' in os.listdir('/') else 'APP')")
+
+
+def send_order(port, token, expect, timeout_s=15):
+    """Repite la orden por el serial hasta ver `expect` en la salida.
+
+    → "ok", "repl" (la tarjeta ya está en el REPL: la orden no aplica) o "timeout".
+    """
+    import serial
+
+    try:
+        s = serial.Serial(port, 115200, timeout=0.2)
+    except serial.SerialException as e:
+        _thonny_hint()
+        raise SystemExit("No se pudo abrir %s: %s" % (port, e))
+    seen = b""
+    t0 = time.time()
+    last = 0
+    try:
+        while time.time() - t0 < timeout_s:
+            if time.time() - last >= 0.5:
+                s.write(b"\r" + token + b"\r")
+                last = time.time()
+            seen = (seen + s.read(256))[-4096:]
+            if expect in seen:
+                return "ok"
+            if b">>> " in seen and time.time() - t0 > 1.5:
+                return "repl"
+    finally:
+        s.close()
+    return "timeout"
+
+
 def wait_safe(port, timeout_s=25):
     """Espera a que la tarjeta responda en modo seguro (existe /safemode)."""
-    time.sleep(4)  # ventana de 2 s de main.py + arranque
+    time.sleep(1)
     t0 = time.time()
     while time.time() - t0 < timeout_s:
-        r = mpremote(port, "exec", "import os; print('SAFE' if 'safemode' in os.listdir('/') else 'APP')",
-                     check=False, quiet=True)
+        r = mpremote(port, "exec", PROBE, check=False, quiet=True)
         if "SAFE" in (r.stdout or ""):
             return True
         time.sleep(2)
@@ -101,13 +145,18 @@ def wait_safe(port, timeout_s=25):
 
 
 def enter_safe(port):
-    print("→ interrumpiendo la app, creando /safemode y machine.reset()…")
-    mpremote(port, "exec", SAFE_ON, quiet=True)
-    hard_reset(port)
+    print("→ orden de modo seguro por el serial…")
+    r = send_order(port, TOKEN_SAFE, b"MODO SEGURO")
+    if r != "ok":
+        print("  (%s) → camino anterior: Ctrl-C, /safemode y machine.reset()…"
+              % ("ya estaba en el REPL" if r == "repl" else "sin respuesta a la orden"))
+        mpremote(port, "exec", SAFE_ON, quiet=True)
+        hard_reset(port)
+        time.sleep(4)  # ventana de 2 s de main.py + arranque
     if not wait_safe(port):
         raise SystemExit("La tarjeta no respondió en modo seguro. Mantén BOOT presionado,"
                          " pulsa EN y vuelve a intentar.")
-    print("✓ modo seguro: WDT apagado, REPL libre")
+    print("✓ modo seguro: WDT apagado, REPL libre (vuelve solo a la app en 30 min)")
 
 
 def leave_safe(port):
@@ -134,7 +183,7 @@ def big():
 BASE = ("micropython", "struct", "json", "machine", "asyncio", "network", "bluetooth",
         "ntptime", "socket", "ssl")
 MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rtcstate",
-        "system.health", "core.channels", "core.jump", "core.latest", "ble.bthome", "ble.sensors",
+        "system.health", "system.console", "system.events", "core.channels", "core.jump", "core.latest", "ble.bthome", "ble.sensors",
         "storage.record", "storage.store", "core.aggregate", "core.settings", "core.history", "system.led", "system.wifi",
         "system.ntp", "sync.trigger", "rtd.pt100", "rtd.max31865", "rtd.manager",
         "web.jsonstream", "ble.capture", "ble.scanner", "web.query", "web.server", "web.watchdog", "web.api", "app", "sync.runner")
@@ -298,19 +347,24 @@ def main():
         leave_safe(a.port)
     elif a.action == "sync":
         print("→ reinicio en modo envío (sync=1 en la RTC)…")
-        mpremote(a.port, "exec", "--no-follow", SYNC_CODE, check=False, quiet=True)
-        time.sleep(1)
+        if send_order(a.port, TOKEN_SYNC, b"clima-casa:") != "ok":
+            mpremote(a.port, "exec", "--no-follow", SYNC_CODE, check=False, quiet=True)
+            time.sleep(1)
         print("Monitor serial; Ctrl-] para salir. El modo envío dura como mucho"
               " SYNC_MAX_S y vuelve solo al modo normal.")
         subprocess.run([sys.executable, "-m", "mpremote", "connect", a.port, "resume", "repl"])
     elif a.action == "logs":
-        print("Monitor serial; Ctrl-] para salir. NO pulses Ctrl-C (detiene la app y el"
-              " WDT la reiniciará en 90 s).")
+        print("Monitor serial; Ctrl-] para salir. Lo que escribas (Ctrl-C incluido) la app"
+              " lo ignora; solo cuenta en /api/status → console.")
         subprocess.run([sys.executable, "-m", "mpremote", "connect", a.port, "resume", "repl"])
     elif a.action == "memprofile":
         memprofile(a.port)
     elif a.action == "lasterror":
-        mpremote(a.port, "resume", "fs", "cat", ":lasterror.txt", check=False)
+        enter_safe(a.port)
+        mpremote(a.port, "fs", "cat", ":lasterror.txt", check=False)
+        print("--- /events.txt (epoch unix, s desde el arranque, tipo, detalle)")
+        mpremote(a.port, "fs", "cat", ":events.txt", check=False)
+        leave_safe(a.port)
 
 
 if __name__ == "__main__":

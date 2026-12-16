@@ -84,7 +84,7 @@ Otros comandos:
 |---|---|
 | `python tools/deploy.py safe` | Entra a modo seguro: app y WDT apagados, REPL libre |
 | `python tools/deploy.py run` | Sale del modo seguro y arranca la app |
-| `python tools/deploy.py logs` | Monitor serial sin interrumpir (Ctrl-] sale; **no** pulsar Ctrl-C) |
+| `python tools/deploy.py logs` | Monitor serial sin interrumpir (Ctrl-] sale; la app ignora lo que se escriba) |
 | `python tools/deploy.py lasterror` | Muestra `/lasterror.txt` (último error de la app) |
 | `python tools/deploy.py memprofile` | RAM viva que agrega cada módulo (en modo seguro; al final arranca la app) |
 | `python tools/deploy.py --no-mpy` | Despliega sin compilar |
@@ -97,10 +97,16 @@ En ESP32 el watchdog de hardware **no se puede detener** y **sobrevive al soft
 reboot (Ctrl-D)**: solo un reset de hardware (`machine.reset()`, botón EN o corte
 de energía) lo apaga. Y sin download mode, el REPL es la única vía de acceso. Por eso:
 
-- `main.py` espera 2 s y **no arranca la app** (ni el WDT) si existe `/safemode`
-  o si el botón **BOOT** está presionado.
-- `deploy.py` crea `/safemode` → `machine.reset()` → copia → borra `/safemode` →
-  `machine.reset()`. Nunca usa soft reset para entrar o salir del modo seguro.
+- `main.py` espera 2 s (LED fijo) y **no arranca la app** (ni el WDT) si existe
+  `/safemode`, si el botón **BOOT** está presionado o si `deploy.py` envió su orden
+  de modo seguro. **Ctrl-C está desactivado** (`micropython.kbd_intr(-1)`): sin USB,
+  RX0 flota y el ruido traía 0x03 que detenían la app.
+- El modo seguro **vuelve solo al modo normal a los 10 min** si nadie se conecta
+  (`deploy.py` lo alarga a 30 min). Cada entrada queda en `/events.txt`
+  (`/api/status` → `boot_events`).
+- `deploy.py` envía la orden por el serial (la app crea `/safemode` y hace
+  `machine.reset()`) → copia → borra `/safemode` → `machine.reset()`. Nunca usa
+  soft reset para entrar o salir del modo seguro.
 - Si la app termina con un error, se guarda en `/lasterror.txt` y la tarjeta se
   reinicia a los 10 s (`/api/status` → `reset.app = "crash"`).
 - Recuperación manual: mantener **BOOT** presionado, pulsar **EN**, soltar BOOT

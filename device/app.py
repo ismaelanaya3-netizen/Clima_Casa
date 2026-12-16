@@ -23,7 +23,7 @@ from rtd import manager as rtd
 from storage import record
 from storage.store import Store
 from sync import trigger
-from system import health, led, log, ntp, rtcstate, wifi
+from system import console, health, led, log, ntp, rtcstate, wifi
 from web import api, server
 from web import watchdog as web_watchdog
 
@@ -166,6 +166,9 @@ async def main():
 
     health.wdt_start(config.WDT_TIMEOUT_MS)
     log.info("sys", "watchdog activo: %d s", config.WDT_TIMEOUT_MS // 1000)
+    # Lo antes posible: deploy.py debe poder pedir el modo seguro aunque el
+    # arranque se quede a medias (Ctrl-C está desactivado, ver main.py).
+    asyncio.create_task(console.task())
 
     channels = Channels(config.CHANNELS)
     from core.settings import Settings   # solo para cargar /config.json; luego se descarga

@@ -241,6 +241,10 @@ def _status_items():
 
     yield "sync", {"enabled": config.SYNC_ENABLED, "dry_run": config.SYNC_DRY_RUN,
                    "verify": config.SYNC_TLS_VERIFY, "last": trigger.last}
+    from system import console, events
+
+    yield "console", console.stats()
+    yield "boot_events", events.recent()
     yield "events", [{"up": u, "ts": t or None, "lvl": log.level_name(lv), "msg": msg}
                      for u, t, lv, msg in log.events()]
 
