@@ -84,6 +84,13 @@ def _window():
 
 def _safe_reason(order):
     if order == "safe":
+        # También /safemode: si la tarjeta se reinicia otra vez (p. ej. al cerrar
+        # el puerto con un adaptador que pulsa EN) sigue en modo seguro.
+        try:
+            with open(SAFE_FLAG, "w") as f:
+                f.write("deploy")
+        except OSError:
+            pass
         return "orden de tools/deploy.py"
     try:
         os.stat(SAFE_FLAG)

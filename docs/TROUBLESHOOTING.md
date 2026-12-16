@@ -419,3 +419,16 @@ Desde 0.5.6:
 | apagado ≤ 60 s | modo envío (sync), luego reinicio |
 | triple destello cada 2 s | modo seguro (vuelve solo a la app a los 10 min) |
 | **fijo o apagado sin cambiar > 1 min** | código detenido: cuelgue (el WDT lo corta en ≤ 90 s) o REPL sin app (no debería pasar desde 0.5.6) |
+
+## `deploy.py`: la tarjeta se reinicia al abrir el puerto (hw=pwron)
+
+pyserial abre el puerto con DTR y RTS activos y los suelta al cerrar; con el
+circuito de auto-reset del adaptador eso pulsa EN → `POWERON_RESET` (y se pierde
+la memoria RTC). mpremote en Windows los pone en False antes de abrir y no
+reinicia. En 0.5.6 (c 7cd96c1) `send_order` abría con pyserial por defecto: al
+cerrar reiniciaba la tarjeta y el Ctrl-C de mpremote (camino viejo, para
+firmware ≤ 0.5.5) caía durante el arranque de la ROM → "could not enter raw
+repl". Desde 0.5.6b `deploy.py` abre con DTR/RTS en False (`open_serial`), repite
+la orden cada 0,25 s durante 20 s (llega aunque la tarjeta se reinicie y avisa
+si ve un arranque), reintenta el camino viejo 3 veces, y `main.py` crea
+`/safemode` al recibir la orden en la ventana de arranque.

@@ -102,27 +102,58 @@ PROBE = ("try:\n from system import safemode\n safemode.hold()\nexcept ImportErr
          "import os; print('SAFE' if 'safemode' in os.listdir('/') else 'APP')")
 
 
-def send_order(port, token, expect, timeout_s=15):
-    """Repite la orden por el serial hasta ver `expect` en la salida.
+def open_serial(port):
+    """Abre el puerto SIN reiniciar la tarjeta.
 
-    → "ok", "repl" (la tarjeta ya está en el REPL: la orden no aplica) o "timeout".
+    pyserial abre con DTR y RTS activos y los suelta al cerrar: con el circuito
+    de auto-reset del adaptador eso es un pulso en EN → POWERON_RESET (al abrir
+    y otra vez al cerrar). mpremote, en Windows, los pone en False antes de
+    abrir; aquí se hace igual en todos los sistemas.
     """
     import serial
 
+    s = serial.Serial()
+    s.port = port
+    s.baudrate = 115200
+    s.timeout = 0.1
+    s.dtr = False         # DTR False = GPIO0 alto = arranque normal
+    s.rts = False         # RTS False = EN alto = sin reset (también al cerrar)
     try:
-        s = serial.Serial(port, 115200, timeout=0.2)
+        s.open()
     except serial.SerialException as e:
         _thonny_hint()
         raise SystemExit("No se pudo abrir %s: %s" % (port, e))
+    return s
+
+
+def send_order(port, token, expect, timeout_s=20):
+    """Repite la orden por el serial hasta ver `expect` en la salida.
+
+    La orden se repite cada 0,25 s durante todo el plazo: si la tarjeta se
+    reinicia (por el puerto, el WDT o un error), las copias enviadas antes de
+    que arranque se pierden sin efecto, y las siguientes caen en la ventana de
+    2 s de main.py o en la app ya corriendo (system/console.py). Si en la salida
+    aparece un arranque (ROM "rst:" o "[main] clima-casa:"), se avisa.
+
+    → "ok", "repl" (la tarjeta ya está en el REPL: la orden no aplica) o "timeout".
+    """
+    s = open_serial(port)
     seen = b""
     t0 = time.time()
     last = 0
+    booted = False
     try:
         while time.time() - t0 < timeout_s:
-            if time.time() - last >= 0.5:
+            if time.time() - last >= 0.25:
                 s.write(b"\r" + token + b"\r")
                 last = time.time()
             seen = (seen + s.read(256))[-4096:]
+            if not booted and (b"rst:0x" in seen or b"clima-casa:" in seen):
+                booted = True
+                i = seen.find(b"rst:0x")
+                print("  · la tarjeta arrancó durante la orden%s" % (
+                      " (" + seen[i:i + 30].split(b",")[0].decode("ascii", "replace") + ")"
+                      if i >= 0 else ""))
             if expect in seen:
                 return "ok"
             if b">>> " in seen and time.time() - t0 > 1.5:
@@ -150,7 +181,15 @@ def enter_safe(port):
     if r != "ok":
         print("  (%s) → camino anterior: Ctrl-C, /safemode y machine.reset()…"
               % ("ya estaba en el REPL" if r == "repl" else "sin respuesta a la orden"))
-        mpremote(port, "exec", SAFE_ON, quiet=True)
+        for i in range(3):
+            r = mpremote(port, "exec", SAFE_ON, check=False, quiet=True)
+            if r.returncode == 0:
+                break
+            print("  · no entró al raw REPL (intento %d/3); reintento en 2 s" % (i + 1))
+            time.sleep(2)
+        else:
+            raise SystemExit("No se pudo detener la app. Mantén BOOT presionado, pulsa EN,"
+                             " suelta BOOT a los ~3 s y vuelve a intentar.")
         hard_reset(port)
         time.sleep(4)  # ventana de 2 s de main.py + arranque
     if not wait_safe(port):
