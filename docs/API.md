@@ -103,8 +103,18 @@ cuerpo JSON de hasta 2 KB, cambios parciales:
 - Configuración: nombres, MAC, offsets, rango plausible y umbrales; el token se
   guarda en el navegador.
 - Peticiones **en fila** (nunca dos a la vez) y, ante 503, espera `Retry-After` y
-  reintenta (hasta 4 veces). `/api/latest` cada 15 s, historial cada 5 min; nada
-  mientras la pestaña está en segundo plano (al volver se actualiza).
+  reintenta (hasta 4 veces). `/api/latest` cada 15 s; historial al cierre de cada
+  ventana de 5 min (cierre + 45 s, en la hora de la tarjeta) pidiendo **solo lo nuevo**
+  (`from` = última fila); nada mientras la pestaña está en segundo plano (al volver
+  se pide lo que falta).
+- Gráfica: el cursor muestra el intervalo del promedio («22:10–22:15»); al final
+  de cada serie, un punto hueco con línea punteada es el valor de `/api/latest`
+  («Ahora»), que no entra en el historial ni en la tabla. Zoom: arrastrar
+  (escritorio; Ctrl+rueda, Mayús+arrastrar para mover) o pellizcar y arrastrar
+  (celular); «Restablecer zoom» aparece solo con zoom; la recarga lo conserva y
+  cambiar entre 24 h y 7 días lo deshace. chartjs-plugin-zoom 2.0.1 + hammerjs
+  2.0.8 (≈12 KB con gzip) vienen de la CDN la primera vez que el puntero o el
+  dedo llega a la gráfica.
 
 **Conexiones** (memoria de ESP-IDF, ver `web/server.py`): se responde **una
 petición a la vez** (`HTTP_MAX_CONN` = 1); otra que llegue mientras tanto recibe

@@ -13,7 +13,7 @@ h2{font-size:15px;margin:14px 0 8px}.wrap{padding:0 16px 12px}
 .box{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 0 0 1px var(--ring)}
 #vent{display:flex;gap:10px;align-items:center;margin:10px 16px 0}#vent b{font-size:17px}
 .dot{width:12px;height:12px;border-radius:50%;flex:none;background:var(--mute)}
-#cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;padding:12px 16px 0}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;padding:12px 16px 0}
 /* Tarjeta = 5 filas fijas: título | valor | estado | H/batería | pie. Con subgrid
    cada fila mide lo mismo en todas las tarjetas de la misma fila de la cuadrícula;
    sin subgrid (navegadores viejos) las filas tienen altura fija. Las filas que no
@@ -22,6 +22,7 @@ h2{font-size:15px;margin:14px 0 8px}.wrap{padding:0 16px 12px}
 @supports (grid-template-rows:subgrid){.c{grid-row:span 5;grid-template-rows:subgrid}}
 .c>*{min-width:0}.c .tag{margin-top:0;min-height:18px}.c.stale{opacity:.55}
 .n{font-size:13px;color:var(--mute);line-height:1.35;height:2.7em;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow-wrap:anywhere}
+.ft span{white-space:nowrap}   /* «hace 2 min» y «· Δext +1.2°» saltan completos */
 .t{font-size:32px;font-weight:600;margin:2px 0;font-variant-numeric:tabular-nums}.m{font-size:13px;color:var(--mute)}
 #empty{padding-top:8px}#empty summary{font-weight:500}
 .tag{display:flex;gap:5px;align-items:center;font-size:12px;font-weight:600;margin-top:4px}
@@ -31,7 +32,7 @@ h2{font-size:15px;margin:14px 0 8px}.wrap{padding:0 16px 12px}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--card);border-color:var(--ink)}
 .chip{border-radius:16px;display:inline-flex;gap:6px;align-items:center}.chip[aria-pressed=false]{opacity:.5}
 .chip i{width:14px;height:3px;border-radius:2px;display:inline-block}
-#cv{position:relative;height:300px}#hmsg{color:var(--mute);font-size:13px;min-height:18px}
+#cv{position:relative;height:300px}#zh{color:var(--mute);font-size:12px}#hmsg{color:var(--mute);font-size:13px;min-height:18px}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 8px;text-align:left;white-space:nowrap}
 th{color:var(--mute);font-weight:500}tbody tr+tr td{border-top:1px solid var(--grid)}code{font-size:12px}
 .scroll{overflow-x:auto;max-height:360px;overflow-y:auto}
@@ -52,6 +53,7 @@ summary{cursor:pointer;font-weight:600;padding:4px 0}button.p{border-radius:8px;
   <div class="ctl">
     <span class="seg" id="rng"><button data-v="24h" aria-pressed="true">24 h</button><button data-v="7d" aria-pressed="false">7 días</button></span>
     <span class="seg" id="var"><button data-v="t" aria-pressed="true">Temperatura</button><button data-v="h" aria-pressed="false">Humedad</button></span>
+    <button class="chip" id="rz" hidden>↺ Restablecer zoom</button><span id="zh"></span>
   </div>
   <div class="ctl" id="chips" aria-label="Canales (leyenda)"></div>
   <div id="hmsg"></div>
@@ -103,7 +105,8 @@ function api(url,opt){
   const p=QUEUE.then(run,run);QUEUE=p.catch(()=>{});return p;
 }
 const f=(v,d,u)=>v==null?'—':v.toFixed(d)+u;
-const age=s=>s==null?'sin datos':s<90?'hace '+s+' s':s<5400?'hace '+Math.round(s/60)+' min':'hace '+Math.round(s/3600)+' h';
+// Edad compacta: el número y la unidad nunca pasan de 3–4 caracteres (8 s, 59 s, 2 min, 45 min, 3 h, 2 d).
+const age=s=>s==null?'sin datos':'hace '+(s<60?s+' s':s<3600?Math.floor(s/60)+' min':s<86400?Math.floor(s/3600)+' h':Math.floor(s/86400)+' d');
 const color=id=>{const i=ORDER.indexOf(id);return i>=0&&i<8?(dark.matches?PD:PL)[i]:css('--mute')};
 const fmt=(ts,o)=>new Date(ts*1000).toLocaleString('es-CO',Object.assign({timeZone:TZ},o));
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
@@ -132,8 +135,11 @@ function card(c,d){
   // Fila H/batería en TODAS (vacía en las PT100) para que el pie quede alineado.
   if(KIND[c.id]==='ble'){let m='H '+f(c.h,0,'%');if(c.bat!=null)m+=' · 🔋'+c.bat+'%';e.append(el('div','m',m))}
   else e.append(el('div','m','\u00a0'));
-  let m2=age(c.age_s);if(d!=null)m2+=' · Δext\u00a0'+(d>0?'+':'')+d.toFixed(1)+'°';   // «Δext +1.2°» no se parte
-  e.append(el('div','m',m2));
+  // Pie en dos partes que no se parten: si no caben en una línea, la segunda
+  // salta COMPLETA; con subgrid esa línea extra se reserva en toda la fila.
+  const ft=el('div','m ft');ft.append(el('span',null,age(c.age_s)));
+  if(d!=null)ft.append(' ',el('span',null,'· Δext '+(d>0?'+':'')+d.toFixed(1)+'°'));
+  e.append(ft);
   return e;
 }
 function vent(j){
@@ -149,7 +155,7 @@ function vent(j){
 }
 async function loadLatest(){
   try{
-    const j=await (await api('/api/latest')).json();LAST=j;
+    const j=await (await api('/api/latest')).json();LAST=j;if(j.ts)SKEW=j.ts-Date.now()/1000;
     const cards=$('cards'),empty=[];cards.replaceChildren();
     const ext=j.channels.find(c=>c.id===CH.exterior),extBad=!ext||implausible(ext.id,ext.t);   // Δext sin sentido
     for(const c of sortCards(j.channels)){if(hasSensor(c.id))cards.append(card(c,extBad||implausible(c.id,c.t)?null:j.delta_ext[c.id]));else empty.push(c.name)}
@@ -157,6 +163,7 @@ async function loadLatest(){
     $('elist').textContent=empty.join(' · ')+'. Se asignan en «Sensores sin asignar» o en Configuración.';
     vent(j);unassigned(j.unassigned);
     $('st').textContent='Actualizado '+(j.ts?fmt(j.ts,{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'— sin hora (NTP)');
+    refreshNow();
   }catch(e){$('st').textContent='Sin conexión con el gateway'}
 }
 // Un BLE sin MAC no tiene sensor: no va en tarjetas, chips ni selección por defecto.
@@ -188,17 +195,29 @@ function chips(){
 }
 const crosshair={id:'xh',afterDraw(c){const a=c.tooltip&&c.tooltip.getActiveElements();if(!a||!a.length)return;
   const x=a[0].element.x,y=c.chartArea,g=c.ctx;g.save();g.strokeStyle=css('--axis');g.lineWidth=1;g.beginPath();g.moveTo(x,y.top);g.lineTo(x,y.bottom);g.stroke();g.restore()}};
-async function loadHistory(){
+// Historial «en vivo»: cada registro es una ventana de 5 min alineada a UTC que
+// la tarjeta guarda al llegar la primera muestra de la siguiente (≤ 30 s
+// después). Se pide justo entonces (cierre + 45 s, en la hora de la tarjeta) y
+// SOLO lo nuevo: desde la última fila (que en 7 días puede estar incompleta).
+let SKEW=0,HKEY='',HT=0,ZOOM=null,ZOOMOK=false;
+const gnow=()=>Date.now()/1000+SKEW, SPAN=()=>range==='24h'?86400:7*86400;
+function schedHistory(){clearTimeout(HT);const n=gnow(),next=(Math.floor(n/300)+1)*300+45;
+  HT=setTimeout(()=>{if(!document.hidden)loadHistory(false);schedHistory()},(next-n)*1000)}
+async function loadHistory(full=true){
   if(!CH)return;
   const ids=ORDER.filter(id=>sel.has(id)&&hasSensor(id)&&(vr==='t'||KIND[id]==='ble'));
-  if(!ids.length){HIST=null;draw();$('hmsg').textContent='Elige uno o más canales.';return}
-  const now=Math.floor(Date.now()/1000),span=range==='24h'?86400:7*86400,step=range==='24h'?300:1800;
-  $('hmsg').textContent='Cargando…';
+  if(!ids.length){HIST=null;HKEY='';draw();$('hmsg').textContent='Elige uno o más canales.';return}
+  const key=ids.join(',')+'|'+range,now=Math.floor(gnow()),span=SPAN(),step=range==='24h'?300:1800;
+  const inc=!full&&HIST&&HKEY===key&&HIST.rows.length,from=inc?HIST.rows[HIST.rows.length-1][0]:now-span;
+  if(!inc)$('hmsg').textContent='Cargando…';
   try{
-    const r=await api('/api/history?'+new URLSearchParams({ch:ids.join(','),from:now-span,to:now,step}));
+    const r=await api('/api/history?'+new URLSearchParams({ch:ids.join(','),from,to:now,step}));
     const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
-    HIST=j;$('hmsg').textContent=j.rows.length?'':'Sin registros en este rango.';
-  }catch(e){HIST=null;$('hmsg').textContent='No se pudo cargar el historial: '+e.message}
+    if(inc&&j.cols.join()===HIST.cols.join()){          // se agregan las filas nuevas, se descartan las viejas
+      j.rows=HIST.rows.filter(x=>x[0]<from&&x[0]>=now-span).concat(j.rows);j.from=now-span}
+    else if(inc)return loadHistory(true);
+    HIST=j;HKEY=key;$('hmsg').textContent=j.rows.length?'':'Sin registros en este rango.';
+  }catch(e){if(inc)return;HIST=null;HKEY='';$('hmsg').textContent='No se pudo cargar el historial: '+e.message}
   draw();
 }
 // Lo que queda fuera del rango del canal NO se grafica (queda como corte) y no
@@ -209,47 +228,114 @@ const tRange=id=>{const c=CH.channels[id]||{},s=(CH.sensor_range||{})[KIND[id]]|
   return [Math.max(c.t_min??s[0],s[0]),Math.min(c.t_max??s[1],s[1])]};
 const okRange=id=>vr==='h'?[0,100]:tRange(id);
 const implausible=(id,t)=>{if(t==null)return false;const r=tRange(id);return t<r[0]||t>r[1]};
+// Punto «ahora» (valor de /api/latest): solo en la gráfica, hueco y con trazo
+// punteado desde el último promedio; no entra en HIST ni en la tabla. Todas las
+// series llevan el mismo x (LAST.ts) para que el cursor los muestre juntos.
+function nowPt(id,lastX){
+  if(!LAST||!LAST.ts||LAST.ts<=lastX)return null;
+  const c=LAST.channels.find(c=>c.id===id),y=c&&c.ok?(vr==='t'?c.t:c.h):null,lim=okRange(id);
+  return {x:LAST.ts,y:y!=null&&y>=lim[0]&&y<=lim[1]?y:null,now:true};
+}
+const isNow=ctx=>!!(ctx.raw&&ctx.raw.now);
+function series(bad){
+  const ds=[];if(!HIST)return ds;const last=HIST.rows.length?HIST.rows[HIST.rows.length-1][0]:-Infinity;
+  HIST.cols.forEach((c,k)=>{const [id,v]=c.split('.');if(v!==vr)return;const pts=[];let prev=null;
+    for(const r of HIST.rows){if(prev!=null&&r[0]-prev>1.5*HIST.step)pts.push({x:prev+HIST.step,y:null});
+      let y=r[k+1];const lim=okRange(id);if(y!=null&&(y<lim[0]||y>lim[1])){if(bad)bad[id]=(bad[id]||0)+1;y=null}
+      pts.push({x:r[0],y});prev=r[0]}
+    const np=nowPt(id,last);
+    if(np){if(prev!=null&&np.x-prev>2*HIST.step)pts.push({x:prev+HIST.step,y:null});pts.push(np)}
+    const col=color(id);
+    ds.push({label:NAME[id]||id,data:pts,borderColor:col,backgroundColor:col,borderWidth:2,
+             pointRadius:x=>isNow(x)?4:0,pointHoverRadius:x=>isNow(x)?5:4,pointBorderWidth:2,
+             pointBackgroundColor:x=>isNow(x)?css('--card'):col,pointBorderColor:col,
+             pointHoverBackgroundColor:x=>isNow(x)?css('--card'):col,pointHoverBorderColor:x=>isNow(x)?col:css('--card'),
+             segment:{borderDash:x=>x.p1.raw&&x.p1.raw.now?[4,4]:undefined},
+             spanGaps:false,borderJoinStyle:'round',borderCapStyle:'round'})});
+  // Mismo número de puntos en todas las series (modo 'index' del cursor).
+  const n=Math.max(0,...ds.map(d=>d.data.length));for(const d of ds)while(d.data.length<n)d.data.push({x:d.data[d.data.length-1].x,y:null});
+  return ds;
+}
+// Eje X: rango completo o el zoom; un poco de aire a la derecha para el punto «ahora».
+function frame(){const now=Math.max(gnow(),LAST&&LAST.ts||0),span=SPAN(),pad=span*.012;
+  return {lo:now-span,hi:now+pad,min:ZOOM?ZOOM.min:now-span,max:ZOOM?ZOOM.max:now+pad}}
+function zoomDone({chart:c}){const f=frame(),x=c.scales.x;
+  ZOOM=x.min<=f.lo+1&&x.max>=f.hi-1?null:{min:x.min,max:x.max};$('rz').hidden=!ZOOM}
+const TFMT={hour:'2-digit',minute:'2-digit',hourCycle:'h23'};
 function draw(){
   const tbl=$('tbl');tbl.replaceChildren();const bad={};
   if(!window.Chart){$('hmsg').textContent='Sin gráficas: no cargó Chart.js (¿el teléfono tiene internet?). Ver tabla.';}
-  const ds=[];
-  if(HIST){HIST.cols.forEach((c,k)=>{const [id,v]=c.split('.');if(v!==vr)return;const pts=[];let prev=null;
-    for(const r of HIST.rows){if(prev!=null&&r[0]-prev>1.5*HIST.step)pts.push({x:prev+HIST.step,y:null});
-      let y=r[k+1];const lim=okRange(id);if(y!=null&&(y<lim[0]||y>lim[1])){bad[id]=(bad[id]||0)+1;y=null}
-      pts.push({x:r[0],y});prev=r[0]}
-    ds.push({label:NAME[id]||id,data:pts,borderColor:color(id),backgroundColor:color(id),borderWidth:2,pointRadius:0,pointHoverRadius:4,
-             pointHoverBorderColor:css('--card'),pointHoverBorderWidth:2,spanGaps:false,borderJoinStyle:'round',borderCapStyle:'round'})})}
+  const ds=series(bad);
   const nb=Object.keys(bad);
   if(HIST&&HIST.rows.length)$('hmsg').textContent=nb.length?'Se ocultaron valores fuera de rango: '+
     nb.map(id=>NAME[id]+' ('+bad[id]+' '+(bad[id]>1?'intervalos':'intervalo')+', válido '+okRange(id).join(' a ')+(vr==='t'?' °C':' %')+')').join(', ')+'.':'';
   if($('tv').open)table(ds);
   if(!window.Chart)return;
-  const unit=vr==='t'?'°':'%',now=Date.now()/1000,span=range==='24h'?86400:7*86400;
+  const unit=vr==='t'?'°':'%',f=frame(),touch=matchMedia('(pointer:coarse)').matches;
   const opt={animation:false,parsing:false,normalized:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
-    scales:{x:{type:'linear',min:now-span,max:now,grid:{color:css('--grid')},border:{color:css('--axis')},
-      afterBuildTicks:ax=>{ax.ticks=niceTicks(ax.min,ax.max)},
-      ticks:{color:css('--mute'),maxRotation:0,autoSkip:false,callback:v=>range==='24h'?fmt(v,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):fmt(v,{weekday:'short',day:'numeric'})}},
+    scales:{x:{type:'linear',min:f.min,max:f.max,grid:{color:css('--grid')},border:{color:css('--axis')},
+      afterBuildTicks:ax=>{ax.ticks=niceTicks(ax)},
+      ticks:{color:css('--mute'),maxRotation:0,autoSkip:false,callback(v){return tickLabel(v,this)}}},
       y:{grace:'5%',grid:{color:css('--grid')},border:{display:false},ticks:{color:css('--mute'),callback:v=>v+unit}}},
-    plugins:{legend:{display:false},tooltip:{callbacks:{title:it=>fmt(it[0].parsed.x,{weekday:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),
+    plugins:{legend:{display:false},tooltip:{callbacks:{
+      // Título: el intervalo del promedio («lun 15, 22:10–22:15») o «Ahora · 22:17».
+      title:it=>{const p=it[0].raw;if(p.now)return 'Ahora · '+fmt(p.x,TFMT);
+        return fmt(p.x,{weekday:'short',day:'numeric'})+', '+fmt(p.x,TFMT)+'–'+fmt(p.x+HIST.step,TFMT)},
       label:it=>' '+it.dataset.label+': '+(it.parsed.y==null?'—':it.parsed.y.toFixed(vr==='t'?1:0)+unit)}}}};
-  // título del tooltip con hora de 24 h, igual que el eje
+  if(ZOOMOK)opt.plugins.zoom={
+    limits:{x:{min:f.lo,max:f.hi,minRange:range==='24h'?1800:3*3600}},
+    zoom:{mode:'x',onZoomComplete:zoomDone,pinch:{enabled:true},wheel:{enabled:!touch,modifierKey:'ctrl'},
+      drag:{enabled:!touch,threshold:8,backgroundColor:'rgba(51,140,237,.15)',borderColor:css('--accent'),borderWidth:1}},
+    pan:{enabled:true,mode:'x',modifierKey:touch?null:'shift',onPanComplete:zoomDone}};
   if(chart)chart.destroy();
   chart=new Chart($('ch'),{type:'line',data:{datasets:ds},options:opt,plugins:[crosshair]});
+  // hammer pone touch-action:none (pellizco + arrastre en todas direcciones) y
+  // bloquearía el desplazamiento de la página: el vertical queda para la página.
+  if(ZOOMOK&&touch)chart.canvas.style.touchAction='pan-y';
 }
-// Marcas del eje X en horas locales redondas: cada 6 h (24 h) o cada medianoche (7 días).
-function niceTicks(a,b){const off=CH.tz_offset_s,st=range==='24h'?6*3600:86400,out=[];
+// Cada 15 s: solo se mueve el punto «ahora» (sin recrear la gráfica ni tocar el zoom).
+function refreshNow(){
+  if(!chart||!HIST)return;const ds=series(null);
+  if(ds.length!==chart.data.datasets.length)return draw();
+  ds.forEach((d,i)=>{chart.data.datasets[i].data=d.data});
+  const f=frame();chart.options.scales.x.min=f.min;chart.options.scales.x.max=f.max;
+  if(chart.options.plugins.zoom)Object.assign(chart.options.plugins.zoom.limits.x,{min:f.lo,max:f.hi});
+  chart.update('none');
+}
+// Zoom (chartjs-plugin-zoom + hammerjs, de la misma CDN): se carga la primera
+// vez que el puntero o el dedo llega a la gráfica, no con la página.
+function loadZoom(){
+  if(loadZoom.p)return loadZoom.p;
+  const js=src=>new Promise((ok,ko)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=ko;document.head.append(e)});
+  return loadZoom.p=js('https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js')
+    .then(()=>js('https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js'))
+    .then(()=>{ZOOMOK=true;$('zh').textContent=matchMedia('(pointer:coarse)').matches?'Pellizca para acercar; arrastra para moverte.':
+      'Arrastra sobre la gráfica para acercar (Ctrl+rueda: zoom, Mayús+arrastrar: mover).';draw()})
+    .catch(()=>{loadZoom.p=null});
+}
+for(const ev of['pointerenter','touchstart','focusin'])$('cv').addEventListener(ev,()=>{if(window.Chart)loadZoom()},{passive:true});
+$('rz').onclick=()=>{ZOOM=null;$('rz').hidden=true;draw()};
+// Marcas del eje X en horas locales redondas, según el tramo visible (zoom) y el ancho.
+const TSTEPS=[300,600,900,1800,3600,7200,10800,21600,43200,86400,172800];
+function niceTicks(ax){const a=ax.min,b=ax.max,off=CH.tz_offset_s,n=Math.max(3,Math.min(7,Math.floor(ax.width/70)));
+  const st=TSTEPS.find(s=>(b-a)/s<=n)||604800,out=[];ax.ccStep=st;
   for(let t=Math.ceil((a+off)/st)*st-off;t<=b;t+=st)out.push({value:t});return out}
+function tickLabel(v,ax){const st=ax.ccStep||3600;
+  if(st>=86400)return fmt(v,{weekday:'short',day:'numeric'});
+  // Tramo de más de un día con marcas cada pocas horas: la medianoche lleva el día («vie 12»).
+  return ax.max-ax.min>86400&&(v+CH.tz_offset_s)%86400===0?fmt(v,{weekday:'short',day:'numeric'}):fmt(v,TFMT)}
 function table(ds){
   const tbl=$('tbl');tbl.replaceChildren();if(!ds.length)return;
   const t=el('table'),h=el('tr'),b=el('tbody');h.append(el('th',null,'Hora'));for(const d of ds)h.append(el('th',null,d.label));
   const th=el('thead');th.append(h);t.append(th,b);
   const n=ds[0].data.length,u=vr==='t'?'°':'%';
-  for(let i=n-1;i>=0;i--){const x=ds[0].data[i].x;if(ds.every(d=>d.data[i].y==null))continue;const tr=el('tr');
+  for(let i=n-1;i>=0;i--){const x=ds[0].data[i].x;if(ds[0].data[i].now||ds.every(d=>d.data[i].y==null))continue;const tr=el('tr');
     tr.append(el('td',null,fmt(x,{weekday:'short',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})));
     for(const d of ds)tr.append(el('td',null,f(d.data[i].y,1,u)));b.append(tr)}
   tbl.append(t);
 }
-for(const [gid,set] of [['rng',v=>range=v],['var',v=>vr=v]])
+// Cambiar de rango deshace el zoom; cambiar de variable o de canales lo conserva.
+for(const [gid,set] of [['rng',v=>{if(range!==v){ZOOM=null;$('rz').hidden=true}range=v}],['var',v=>vr=v]])
   for(const b of $(gid).querySelectorAll('button'))b.onclick=()=>{for(const x of $(gid).querySelectorAll('button'))x.setAttribute('aria-pressed',x===b);set(b.dataset.v);chips();loadHistory()};
 $('tv').addEventListener('toggle',draw);
 dark.addEventListener('change',()=>{chips();draw()});
@@ -295,10 +381,8 @@ async function init(){
   window.addEventListener('load',loadHistory);if(document.readyState==='complete')loadHistory();
   // Cada 15 s (y nada mientras la pestaña está en segundo plano): menos sockets.
   setInterval(()=>{if(!document.hidden)loadLatest()},15000);
-  setInterval(()=>{if(!document.hidden)loadHistory()},300000);
-  let hidAt=0;document.addEventListener('visibilitychange',()=>{
-    if(document.hidden){hidAt=Date.now();return}
-    loadLatest();if(Date.now()-hidAt>300000)loadHistory()});
+  schedHistory();               // historial: al cierre de cada ventana de 5 min, solo lo nuevo
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){loadLatest();loadHistory(false)}});
 }
 init();
 </script></body></html>
