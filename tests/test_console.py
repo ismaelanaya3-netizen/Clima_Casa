@@ -145,9 +145,11 @@ class TestSafeMode(unittest.TestCase):
         safemode._tim = None
         safemode._step = 0
         self.ev = []
-        self._add = events.add
-        self.addCleanup(setattr, events, "add", self._add)
-        events.add = lambda kind, detail="", **k: self.ev.append((kind, detail))
+        from core import lazy
+
+        self._event = lazy.event        # system.events se carga y descarga en cada aviso
+        self.addCleanup(setattr, lazy, "event", self._event)
+        lazy.event = lambda kind, detail="", **k: self.ev.append((kind, detail))
         self.now = [1700000000]
         safemode._now = lambda: self.now[0]
         safemode.FLAG = os.path.join(tempfile.mkdtemp(), "safemode")

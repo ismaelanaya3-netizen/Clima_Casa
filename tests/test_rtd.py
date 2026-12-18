@@ -9,7 +9,7 @@ from tests_stubs import install  # noqa: E402
 
 install()
 
-from rtd import manager, max31865, pt100  # noqa: E402
+from rtd import manager, max31865, pt100, setup  # noqa: E402
 
 
 class FakeChip:
@@ -224,13 +224,13 @@ class ManagerTest(unittest.TestCase):
 
     def test_warmup_discards_without_touching_state(self):
         chip, ch = self._ch(110.70)
-        raw, t = run(manager.warmup(ch))
+        raw, t = run(setup.warmup(ch))
         self.assertEqual(raw, chip.raw)
         self.assertAlmostEqual(t, 27.50, delta=0.05)
         self.assertEqual((ch.reads, ch.valid, ch.health), (0, False, "not_started"))
         self.assertFalse(chip.bias_log[-1])            # bias apagado al terminar
         chip.dead = True
-        self.assertIsNone(run(manager.warmup(ch)))
+        self.assertIsNone(run(setup.warmup(ch)))
 
     def test_open_probe_out_of_range(self):
         _chip, ch = self._ch(429.0)

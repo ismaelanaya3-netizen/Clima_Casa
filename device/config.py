@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.6.0-mpy"
+FW_VERSION = "0.6.1-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -118,7 +118,10 @@ BLE_SCAN_INTERVAL_US = 96875     # 155 × 625 µs
 BLE_SCAN_WINDOW_US = 87500       # 140 × 625 µs (90 %)
 BLE_RING_SLOTS = 16       # anuncios BTHome en cola entre la IRQ y la tarea
 BLE_MAX_SENSORS = 16      # asignados + vecinos BTHome (~300 B de RAM c/u)
-BLE_PERMIN_KEEP = 10      # minutos de capturas por sensor en /api/status → ble_min (0 = apagado; ~1 KB fijo)
+# Minutos de capturas por sensor en /api/status → ble_min. 0 = apagado (por
+# defecto desde 0.6.1: ahorra ~2,5 KB del montón en la 1.23); 10 para
+# diagnosticar huecos de recepción BLE.
+BLE_PERMIN_KEEP = 0
 
 # ---------------------------------------------------------------------------
 # Red y hora

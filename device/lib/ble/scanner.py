@@ -16,7 +16,6 @@ import bluetooth
 
 import config
 from ble import bthome
-from ble.capture import PerMinute
 from core import clock, timeutil
 from system import health, log
 
@@ -96,7 +95,9 @@ def start(sensor_table, mac_to_slot=None, n_slots=0):
     global _ble, table, per_min, slot_of
     table = sensor_table
     slot_of = mac_to_slot
-    if config.BLE_PERMIN_KEEP:
+    if config.BLE_PERMIN_KEEP:     # ble.capture (~1.5 KB) solo si está activado
+        from ble.capture import PerMinute
+
         per_min = PerMinute(config.BLE_PERMIN_KEEP, n_slots)
     _ble = bluetooth.BLE()
     _ble.active(True)

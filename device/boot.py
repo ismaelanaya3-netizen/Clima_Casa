@@ -17,6 +17,16 @@ try:
     bootinfo.record()
 except Exception as e:  # noqa: BLE001 — nunca impide arrancar
     print("[boot] sin registro de arranque: %r" % e)
+# El resultado queda en system/bootstate (~1 KB); bootinfo, bootview y events (~6 KB de
+# código) se descargan: el montón que se agranda al arrancar no vuelve a ESP-IDF.
+try:
+    from core.lazy import unload
+
+    unload("system.bootinfo")
+    unload("system.bootview")
+    unload("system.events")
+except Exception as e:  # noqa: BLE001
+    print("[boot] %r" % e)
 
 import gc
 

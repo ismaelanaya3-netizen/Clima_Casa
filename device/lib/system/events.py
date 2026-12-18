@@ -11,7 +11,6 @@ import time
 
 PATH = "/events.txt"
 KEEP = 30
-QUIET = False       # bootinfo: en un ciclo de reinicios solo se anota la línea "boot"
 _OFF = 946684800 if time.gmtime(0)[0] == 2000 else 0
 
 
@@ -24,7 +23,11 @@ def _read(path):
 
 
 def add(kind, detail="", path=PATH, keep=KEEP, force=False):
-    if QUIET and not force:
+    """Anota una línea. En un ciclo de reinicios (bootstate.quiet) solo lo forzado.
+    Quien lo usa de vez en cuando lo importa y lo descarga después (core.lazy)."""
+    from system import bootstate
+
+    if bootstate.quiet and not force:
         return
     t = int(time.time()) + _OFF
     if t < 1600000000:

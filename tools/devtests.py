@@ -32,15 +32,26 @@ def big():
 # atribuye al primer módulo de la app que los importa.
 BASE = ("micropython", "struct", "json", "machine", "asyncio", "network", "bluetooth",
         "ntptime", "socket", "ssl")
+# Residentes: los que quedan cargados con la app corriendo (0.6.1).
 MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rtcstate",
-        "system.health", "system.bootinfo", "system.console", "system.events", "core.channels", "core.jump", "core.latest", "ble.bthome", "ble.sensors",
-        "storage.record", "storage.store", "core.aggregate", "core.settings", "core.history", "system.led", "system.wifi",
-        "system.ntp", "sync.trigger", "sync.tlsctx", "rtd.pt100", "rtd.max31865", "rtd.manager",
-        "web.jsonstream", "ble.capture", "ble.scanner", "web.query", "web.server", "web.watchdog", "web.api", "app", "sync.runner", "sync.tlstest")
+        "system.bootstate", "system.health", "system.console", "core.lazy", "core.channels",
+        "core.jump", "core.latest", "ble.bthome", "ble.sensors", "storage.record",
+        "storage.store", "core.aggregate", "system.led", "system.wifi", "system.ntp",
+        "sync.trigger", "rtd.pt100", "rtd.max31865", "rtd.manager", "web.jsonstream",
+        "ble.scanner", "web.query", "web.server", "web.watchdog", "web.api", "app")
+# Bajo demanda: se cargan al usarlos y se descargan (core.lazy) — no cuentan en reposo.
+LAZY = ("system.events", "system.bootinfo", "system.bootview", "core.settings", "core.history", "rtd.setup",
+        "web.api_status", "appboot", "ble.capture", "sync.tlsctx", "sync.tlstest", "sync.runner")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))
-for m in MODS:
+res = None
+for m in MODS + ("--",) + LAZY:
+    if m == "--":
+        res = b
+        print("MEMPROFILE residente: %d B vivos (lo que queda cargado con la app)" % b)
+        print("  -- bajo demanda (se descargan tras usarlos):")
+        continue
     gc.collect()
     a = gc.mem_alloc()
     try:
@@ -51,7 +62,8 @@ for m in MODS:
     gc.collect()
     b = gc.mem_alloc()
     print("  %-16s +%6d B   vivo %6d B   bloque idf %6d%s" % (m, b - a, b, big(), err))
-print("MEMPROFILE total: %d B vivos tras importar todo (montón inicial de Python: 57344 B)" % b)
+print("MEMPROFILE total: %d B vivos tras importar todo; bajo demanda %d B (montón inicial: 57344 B)"
+      % (b, b - res))
 """
 
 

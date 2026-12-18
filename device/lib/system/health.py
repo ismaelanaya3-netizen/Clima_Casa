@@ -58,13 +58,13 @@ _KEEP_PWRON = ("bt", "bn", "dg", "sg", "lu", "bc", "d1", "d2", "dt")
 def begin():
     """Leer el motivo y dejar en la RTC solo las claves persistentes."""
     global hw, app
-    from system import bootinfo
+    from system import bootstate as bs
 
     c = machine.reset_cause()
     hw = _CAUSES.get(c, "unknown(%d)" % c)
     # reset_cause() da "pwron" también para un BROWNOUT: el registro de hardware
-    # lo separa (bootinfo). Tras un brownout la RTC SÍ conserva su contenido.
-    if bootinfo.idf == "BROWNOUT":
+    # lo separa (bootinfo → bootstate). Tras un brownout la RTC SÍ conserva su contenido.
+    if bs.idf == "BROWNOUT":
         hw = "brownout"
     st = rtcstate.read()
     why = st.pop("why", None)
@@ -79,7 +79,7 @@ def begin():
     elif risk:
         app = "%s@%s" % ("hard" if hw == "hard" else hw, risk)
     elif hw == "brownout":
-        app = "brownout@%s" % (bootinfo.prev or "?")
+        app = "brownout@%s" % (bs.prev or "?")
     elif hw == "hard":
         app = "hard?"
     elif hw == "wdt":

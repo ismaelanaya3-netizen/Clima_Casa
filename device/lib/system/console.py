@@ -77,7 +77,8 @@ def stats():
 
 def act(what):
     """Ejecuta una orden recibida por la UART (safe/sync no retornan: reinician)."""
-    from system import events, health
+    from core.lazy import event
+    from system import health
 
     if what == "tls":
         import asyncio
@@ -85,7 +86,7 @@ def act(what):
         from sync import tlstest
         asyncio.create_task(tlstest.run())
         return
-    events.add("uart_" + what, "orden de tools/deploy.py")
+    event("uart_" + what, "orden de tools/deploy.py")
     if what == "safe":
         with open("/safemode", "w") as f:
             f.write("deploy")
@@ -96,7 +97,7 @@ def act(what):
 async def task():
     import asyncio
 
-    from system import events, log
+    from system import log
 
     read = reader()
     noted = False
@@ -113,5 +114,7 @@ async def task():
             await asyncio.sleep(5)        # juntar unos segundos antes de anotar
             log.warn("sys", "UART: %d bytes recibidos (%d Ctrl-C) sin pedirlos: ¿RX0 flotando?",
                      matcher.rx, matcher.ctrl_c)
-            events.add("uart_rx", "%d bytes, %d Ctrl-C (ignorados)" % (matcher.rx, matcher.ctrl_c))
+            from core.lazy import event
+
+            event("uart_rx", "%d bytes, %d Ctrl-C (ignorados)" % (matcher.rx, matcher.ctrl_c))
         await asyncio.sleep_ms(100)

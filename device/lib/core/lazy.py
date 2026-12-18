@@ -17,3 +17,13 @@ def unload(name):
             delattr(p, sub)
         except (AttributeError, TypeError):
             pass
+
+
+def event(kind, detail="", force=False):
+    """Una línea en /events.txt sin dejar system.events cargado (~1 KB)."""
+    from system import events
+
+    try:
+        events.add(kind, detail, force=force)
+    finally:
+        unload("system.events")

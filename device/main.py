@@ -56,9 +56,9 @@ def _led(v):
 
 def _event(kind, detail):
     try:
-        from system import events
+        from core.lazy import event
 
-        events.add(kind, detail)
+        event(kind, detail)
     except Exception:  # noqa: BLE001
         pass
 

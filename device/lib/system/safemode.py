@@ -43,9 +43,9 @@ def deadline():
 
 
 def _expire():
-    from system import events
+    from core.lazy import event
 
-    events.add("safe_timeout", "nadie se conectó: vuelta al modo normal")
+    event("safe_timeout", "nadie se conectó: vuelta al modo normal")
     try:
         import os
 
@@ -86,13 +86,13 @@ def _arm():
 
 def start(reason):
     """Entrada al modo seguro (main.py). Respeta un plazo ya en curso."""
-    from system import events
+    from core.lazy import event
 
     d = deadline()
     if d is None or not 0 < d - _now() <= HOLD_S:
         d = _now() + DEFAULT_S
         rtcstate.update(sd=d)
-        events.add("safe", reason, force=True)
+        event("safe", reason, force=True)
     _arm()
     return d - _now()
 

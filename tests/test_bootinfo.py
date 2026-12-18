@@ -9,7 +9,7 @@ import tests_stubs
 tests_stubs.install()
 import machine  # noqa: E402 — stub
 
-from system import bootinfo, events, rtcstate  # noqa: E402
+from system import bootinfo, bootstate, events, rtcstate  # noqa: E402
 
 
 class _RTC:
@@ -52,13 +52,13 @@ class TestBootInfo(unittest.TestCase):
         self.path = os.path.join(tempfile.mkdtemp(), "events.txt")
         self._add = events.add
         self.addCleanup(setattr, events, "add", self._add)
-        self.addCleanup(setattr, events, "QUIET", False)
+        self.addCleanup(setattr, bootstate, "quiet", False)
         for k in ("cause", "raw", "idf", "prev", "gpio0"):     # estado del módulo: no contagiar
-            self.addCleanup(setattr, bootinfo, k, None)
-        self.addCleanup(setattr, bootinfo, "degraded", 0)
-        self.addCleanup(setattr, bootinfo, "boot_no", 0)
-        self.addCleanup(setattr, bootinfo, "deg_new", False)
-        self.addCleanup(bootinfo.deg_boot.clear)
+            self.addCleanup(setattr, bootstate, k, None)
+        self.addCleanup(setattr, bootstate, "degraded", 0)
+        self.addCleanup(setattr, bootstate, "boot_no", 0)
+        self.addCleanup(setattr, bootstate, "deg_new", False)
+        self.addCleanup(bootstate.deg_boot.clear)
         events.add = lambda kind, detail="", **k: self._add(kind, detail, path=self.path, **k)
 
     def boot(self, now, raw=15, cause=1):
@@ -81,17 +81,17 @@ class TestBootInfo(unittest.TestCase):
         self.assertIn("prev=-", d)
         bootinfo.stage("wifi")                       # el arranque murió aquí
         self.boot(1007)
-        self.assertEqual(bootinfo.prev, "wifi")
+        self.assertEqual(bootstate.prev, "wifi")
         for i in range(2, 4):
             self.boot(1000 + 7 * i)
-        self.assertTrue(bootinfo.boot_loop)
-        self.assertEqual(bootinfo.boots, 4)
-        self.assertEqual(bootinfo.degraded, 1)
-        self.assertTrue(events.QUIET)
+        self.assertTrue(bootstate.boot_loop)
+        self.assertEqual(bootstate.boots, 4)
+        self.assertEqual(bootstate.degraded, 1)
+        self.assertTrue(bootstate.quiet)
         events.add("uart_rx", "silenciado")          # en ciclo, nada más se anota
         for i in range(4, 40):
             self.boot(1000 + 3 * i)
-        self.assertEqual(bootinfo.degraded, 2)
+        self.assertEqual(bootstate.degraded, 2)
         ev = events.recent(self.path)
         self.assertEqual({e["kind"] for e in ev}, {"boot", "degraded"})
         boots = [e for e in ev if e["kind"] == "boot"]
@@ -113,17 +113,17 @@ class TestBootInfo(unittest.TestCase):
             self.boot(1000 + i)
         rtcstate.update(why="deploy")
         self.boot(1004, raw=12, cause=2)             # planeado: no cuenta
-        self.assertEqual(bootinfo.idf, "SW")
-        self.assertEqual(bootinfo.boots, 3)
-        self.assertFalse(bootinfo.boot_loop)
+        self.assertEqual(bootstate.idf, "SW")
+        self.assertEqual(bootstate.boots, 3)
+        self.assertFalse(bootstate.boot_loop)
         rtcstate.update(why=None)                    # health.begin() lo consume
         self.boot(1004 + 121)                        # fuera de la ventana: vuelve a 1
-        self.assertEqual(bootinfo.boots, 1)
+        self.assertEqual(bootstate.boots, 1)
 
     def test_soft_reset_not_counted_keeps_degraded(self):
         rtcstate.update(dg=1, sg="app", bn=2, bt=1000)
         self.assertIsNone(self.boot(1001, cause=5))
-        self.assertEqual(bootinfo.degraded, 1)
+        self.assertEqual(bootstate.degraded, 1)
         self.assertEqual(rtcstate.read()["bn"], "2")
         self.assertEqual(events.recent(self.path), [])
 

@@ -10,6 +10,7 @@
 # Resultado: serial ([tlstest] …, al final "[tlstest] FIN {json}"),
 # /api/status → "tlstest" y /tlstest.json (se reescribe tras cada intento: si
 # la tarjeta se cae a mitad, queda hasta dónde llegó; risk=tlstest:<i> en la RTC).
+# Al terminar el módulo (y sync.tlsctx) se descarga: /api/status lee el archivo.
 import asyncio
 import gc
 import json
@@ -173,3 +174,8 @@ async def run(n=N):
                  st["ok"], n, st["idf_free_min"], st["idf_largest_min"],
                  "PASA" if st["pass"] else "NO PASA")
         running = False
+        state = None                     # el resultado queda en /tlstest.json
+        from core.lazy import unload
+
+        unload("sync.tlstest")           # ~3 KB de código: solo vive durante la prueba
+        unload("sync.tlsctx")
