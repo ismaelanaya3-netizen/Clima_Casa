@@ -1,8 +1,9 @@
 # Solución de problemas — gateway Clima Casa
 
-> **Plataforma:** **MicroPython v1.29.0** ESP32_GENERIC (desde 0.6.0; de
-> 2026-12-15 a 0.5.7 fue v1.22.1). El firmware C++/Arduino queda en la rama
-> `arduino-legacy`. Receta de flasheo: ver «Flasheo de MicroPython».
+> **Plataforma:** **MicroPython v1.23.0** ESP32_GENERIC (desde 0.6.1; hasta
+> 0.5.7 fue v1.22.1 y la 0.6.0 corrió en v1.29.0). El firmware C++/Arduino queda
+> en la rama `arduino-legacy`. Receta de flasheo y versiones probadas: ver
+> «Flasheo de MicroPython».
 
 Primero, el diagnóstico rápido:
 
@@ -99,9 +100,33 @@ distingue el brownout en `machine.reset_cause()`: un reinicio con `hw` distinto 
 
 ## Flasheo de MicroPython (esta tarjeta)
 
-La tarjeta tiene **MicroPython 1.29.0 ESP32_GENERIC** desde 2026-12 (antes
-1.22.1). Se flashea por USB con esptool; el código del proyecto se sube después
-con `tools/deploy.py` (por el REPL).
+La tarjeta corre **MicroPython 1.23.0 ESP32_GENERIC** desde 0.6.1 (antes: 1.22.1
+hasta 0.5.7, y 1.29.0 brevemente con 0.6.0). Se flashea por USB con esptool; el
+código del proyecto se sube después con `tools/deploy.py` (por el REPL), con
+`mpy-cross==1.23.0` (`deploy.py` se niega si no coincide con la tarjeta).
+
+### Versiones probadas
+
+| | 1.22.1 (hasta 0.5.7) | **1.23.0 (desde 0.6.1)** | 1.29.0 (0.6.0) |
+|---|---|---|---|
+| ESP-IDF | v5.0.4 | **v5.0.4** | más nuevo |
+| Tabla / VFS con 16 MB | `4MiB`: 2048 KB | **`4MiB`: 2048 KB fijos** | `4MiBplus`: 14336 KB |
+| mpy / TLS | v6.2 / `ssl` (C) con `SSLContext` | **v6.3 / `tls` + `ssl.py`** | v6.3 / `tls` + `ssl.py` |
+| ESP-IDF libre por etapa (arranque / rtd / wifi / ble / web) | 81624 / 79800 / 47108 / 17296 / 16848 | **81820 / 79988 / 47076 / 15216 / 14768** | sin medir con la app |
+| ESP-IDF en reposo (bloque mayor) | ~10 KB | **~7,8–8,3 KB (5,4–7,2 KB)** | — |
+| Montón de Python vivo en reposo | ~97 KB (0.5.6) | **106,6 KB con 0.6.0** (libre real 5,4 KB); 0.6.1 recorta ~12 KB | — |
+| Consola, sin WiFi ni BLE | `gc.mem_free` ~84000, ESP-IDF ~82 KB | — | `gc.mem_free` 162160, ESP-IDF ~142 KB (bloque 110 KB) |
+
+**Por qué 1.23:** usa exactamente el mismo ESP-IDF (5.0.4) que 1.22.1, con el
+que WiFi, BLE y los umbrales de memoria de la 0.5.x quedaron probados en esta
+tarjeta, y a la vez trae lo que la 0.6 necesita (mpy v6.3, módulo `tls` con
+`SSLContext`, `asyncio.open_connection(ssl=…)`, `TCP_NODELAY`). La 0.6.x corre
+sin cambios (solo se evitó `str.startswith` con tupla, que llegó en 1.25;
+`ipconfig` llegó en 1.24 y el código cae a `ifconfig`). Lo que se pierde frente a
+1.29: el VFS queda en **2 MB** (≈ 95–100 días de historial, no 2 años: ver
+README → Almacenamiento) y el reposo de ESP-IDF es ~2 KB menor que en 1.22.1.
+Si 1.23 no alcanzara, la siguiente es **1.25.0** (ESP-IDF 5.2.2, misma tabla
+de 2 MB, con `ipconfig` y `startswith` con tupla); hay que volver a medir.
 
 ### Datos de esta tarjeta
 
@@ -109,8 +134,8 @@ con `tools/deploy.py` (por el REPL).
 |---|---|
 | Módulo | ESP32-WROOM-32D sin PSRAM, flash de **16 MB** |
 | Adaptador | CP2102 en **COM7**, con auto-reset por DTR/RTS |
-| Firmware | `ESP32_GENERIC-AAAAMMDD-v1.29.0.bin` de micropython.org/download/ESP32_GENERIC |
-| Tabla de particiones | la del genérico, **`4MiBplus`**: la última partición (VFS) crece hasta el final de la flash → VFS de **14336 KB** con 16 MB |
+| Firmware | **`ESP32_GENERIC-20240602-v1.23.0.bin`** de micropython.org/download/ESP32_GENERIC, sha256 `5e442176c7e90347aa102915077dda59f795af190f907f3919ee1e4e57984716`. **No** la variante `ESP32_GENERIC-D2WD` (para el ESP32-D2WD de 2 MB) **ni** el `.app-bin` (solo la aplicación, para actualizar por OTA: sin bootloader ni tabla de particiones) |
+| Tabla de particiones | la del genérico 1.23, `partitions-4MiB.csv`: nvs, phy, factory (1984 KB) y **VFS de 2048 KB** en 0x200000, aunque la flash sea de 16 MB (`4MiBplus` llegó en 1.26) |
 | Velocidad | **115200** siempre: a 230400 o más se pierden bytes y esptool falla a mitad |
 | eFuse | `XPD_SDIO_FORCE` ya quemado (flash fija a 3,3 V; irreversible, correcto para el WROOM-32D) |
 
@@ -133,26 +158,28 @@ MAX3232 en GPIO9/10): con GPIO2 a GND el flasheo funciona.
    python -m mpremote connect COM7 fs cp :config.json config_respaldo.json
    ```
 3. Puentear **GPIO2 a GND** (cable dupont al pin del CS de la RTD1).
-4. Lanzar el comando de esptool. El auto-reset del CP2102 pone GPIO0 en bajo y
-   reinicia; **cuando aparezca `Stub flasher running` se puede soltar el
-   puente** (el resto del comando ya no depende de GPIO2):
+4. Borrar toda la flash. El auto-reset del CP2102 pone GPIO0 en bajo y reinicia;
+   **cuando aparezca `Stub flasher running` se puede soltar el puente** (el resto
+   del comando ya no depende de GPIO2):
    ```bash
    python -m esptool --chip esp32 --port COM7 --baud 115200 erase-flash
    ```
    Si esptool queda en `Connecting....`: revisar el puente y repetir; si el
    auto-reset no actúa, mantener BOOT, pulsar EN y soltar BOOT.
-5. Repetir el puente para escribir el firmware (cada comando vuelve a reiniciar):
+5. Repetir el puente para escribir el firmware en **0x1000** (cada comando vuelve
+   a reiniciar):
    ```bash
-   python -m esptool --chip esp32 --port COM7 --baud 115200 write-flash 0x1000 ESP32_GENERIC-20260824-v1.29.0.bin
+   python -m esptool --chip esp32 --port COM7 --baud 115200 write-flash 0x1000 ESP32_GENERIC-20240602-v1.23.0.bin
    ```
-   (el nombre exacto del `.bin` es el de la descarga;   esptool 4.x usa `erase_flash` / `write_flash` con guion bajo; 5.x acepta
-   los dos.)
-6. Comprobar con mpremote: versión y tamaño del VFS (~14336 KB):
+   (esptool 4.x usa `erase_flash` / `write_flash` con guion bajo; 5.x acepta los
+   dos.)
+6. Comprobar con mpremote: versión 1.23.0 y VFS de ~2048 KB:
    ```bash
    python -m mpremote connect COM7 exec "import sys,os; print(sys.implementation); s=os.statvfs('/'); print(s[0]*s[2]//1024, 'KB')"
    ```
-7. Desplegar el proyecto (la tarjeta vacía no tiene `main.py`: `deploy.py` lo
-   detecta por el `>>>` y usa el camino del raw REPL):
+7. Desplegar el proyecto con las herramientas de `tools/requirements.txt`
+   (`mpy-cross==1.23.0`; la tarjeta vacía no tiene `main.py`: `deploy.py` lo
+   detecta por el `>>>` y usa el camino del raw REPL; crea las carpetas):
    ```bash
    python tools/deploy.py
    ```
@@ -161,14 +188,15 @@ MAX3232 en GPIO9/10): con GPIO2 a GND el flasheo funciona.
    `python -m mpremote connect COM7 fs cp config_respaldo.json :config.json`,
    luego `python tools/deploy.py run`.
 
-### Volver a 1.29.0 genérico si algo falla
+### Cambiar entre 1.23 y 1.29 (o volver al genérico si algo falla)
 
-Si un firmware propio (módulos congelados, otra tabla de particiones) o una
-actualización no arranca, o arranca en ciclo: repetir la receta completa
-(**erase-flash** y **write-flash 0x1000** con el `.bin` genérico 1.29.0, ambos con
-GPIO2 a GND y a 115200) y desplegar de nuevo. El borrado completo es necesario:
-sin él puede quedar una tabla de particiones o un VFS de otro firmware. Conservar
-una copia local del `.bin` genérico para no depender de la descarga.
+Pasar entre 1.23 (VFS de 2 MB en 0x200000) y 1.29 (`4MiBplus`, VFS de 14 MB)
+**exige erase-flash** en los dos sentidos: un VFS de un firmware no sirve en la
+partición del otro. Repetir la receta completa (**erase-flash** y
+**write-flash 0x1000**, ambos con GPIO2 a GND y a 115200), instalar el
+`mpy-cross` de la misma versión que el firmware y desplegar de nuevo. Lo mismo si
+un firmware propio o una actualización no arranca, o arranca en ciclo. Conservar
+una copia local del `.bin` para no depender de la descarga.
 
 ### Cómo recuperar acceso si el programa se cuelga
 

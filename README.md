@@ -7,11 +7,14 @@ dos PT100 (MAX31865). Agrega cada 5 minutos, guarda localmente, sincroniza a
 Google Sheets y avisa por Telegram. Dashboard web local y API JSON (también para
 el canal Roku "Clima TV").
 
-**Plataforma: MicroPython v1.29.0** (ESP32_GENERIC, flash de 16 MB con la tabla
-`4MiBplus`: VFS de 14 MB). El firmware se flashea con esptool siguiendo la receta de
+**Plataforma: MicroPython v1.23.0** (`ESP32_GENERIC-20240602-v1.23.0.bin`, ESP-IDF
+5.0.4; flash de 16 MB pero con la tabla `4MiB` del genérico: VFS fijo de 2 MB). El
+firmware se flashea con esptool siguiendo la receta de
 [TROUBLESHOOTING → Flasheo](docs/TROUBLESHOOTING.md#flasheo-de-micropython-esta-tarjeta)
-(GPIO2 a GND al reiniciar, 115200 baudios); el código se sube por el REPL con
-`tools/deploy.py`. Hasta 0.5.7 la tarjeta corrió MicroPython 1.22.1.
+(GPIO2 a GND al reiniciar, erase-flash + write-flash 0x1000, 115200 baudios); el
+código se sube por el REPL con `tools/deploy.py`. Hasta 0.5.7 la tarjeta corrió
+MicroPython 1.22.1 y la 0.6.0 corrió en 1.29.0; por qué 1.23 y los números de
+memoria de cada versión: TROUBLESHOOTING → Versiones probadas.
 El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 (tag `arduino-v0.2.0`).
 
@@ -24,6 +27,7 @@ El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 | M2 | PT100 / MAX31865: SPI hw modo 1 (con respaldo SoftSPI), one-shot asíncrono, doble lectura, fallas, IEC 60751, T/R/raw por serial; NTP con rotación de servidores | ✅ 46 pruebas (chip simulado) · ⏳ validar en tarjeta |
 | 3 | Agregador de 5 min, almacenamiento en flash (registro de 29 B, 100 días), precarga tras reinicio; **modo envío por reinicio** (esqueleto: prueba TLS a Google y Telegram); motivo del reinicio por RTC; recortes de RAM | ✅ 66 pruebas · ✅ validada en tarjeta (registros, modo envío 3/3 TLS verificado) |
 | 4 | `/api/history` por partes, `/api/channels`, `POST /api/config` (token) → `/config.json`; dashboard con «¿Ventilar ahora?», gráficas 24 h / 7 días (Chart.js) y configuración; receptor Apps Script y `tools/check_services.py` | ✅ 77 pruebas + MicroPython 1.22.1 (unix) · ⏳ validar en tarjeta |
+| 0.6.1 | MicroPython 1.23.0: recorte de la huella de Python (~12 KB: arranque, `/api/status`, PT100 y `bootinfo` bajo demanda; `ble_min` apagado), retención adaptada al VFS de 2 MB, umbrales de memoria sobre el libre real, `deploy.py` fijado a la versión de la tarjeta, saltos sin referencia = `confirming` | ✅ pruebas + MicroPython 1.23 (unix 32 bits, app completa) · ⏳ validar en tarjeta |
 | 0.6 | MicroPython 1.29.0: `deploy.py` con mpy-cross/mpremote 1.29, almacenamiento `/data/AAAAMM/DD.bin` (2 años), TLS con `SSLContext`, `tlstest` en vivo, detector de saltos con coherencia/rango/referencia al arrancar, modo degradado con nivel y arranque | ✅ 121 pruebas + MicroPython 1.29 (unix, TLS local) · ⏳ validar en tarjeta |
 | 5 | Envíos reales (Apps Script y Telegram) dentro del modo envío; alertas con histéresis | ⏳ |
 | 6 | Documentación y robustez | ⏳ |
@@ -65,9 +69,11 @@ Requisitos en el PC: Python 3.9+ y
 pip install -r tools/requirements.txt
 ```
 
-`mpy-cross` **debe** ser 1.29.x (`mpy-cross==1.29.0.post2`, emite mpy v6.3, el
-formato de 1.29.0) y `mpremote` 1.29.0. Si no está, `deploy.py` se niega (o, con
-`--no-mpy`, sube los `.py` sin compilar: funciona, pero importar gasta más RAM).
+`mpy-cross` **debe** ser de la misma versión mayor.menor que la tarjeta:
+`mpy-cross==1.23.0` (emite mpy v6.3) para MicroPython 1.23.0; `mpremote` 1.29.0
+(compatible con la 1.23). Antes de copiar, `deploy.py` lee `sys.implementation` de
+la tarjeta y se niega si no coinciden, sin copiar nada (o, con `--no-mpy`, sube los
+`.py` sin compilar: funciona, pero importar gasta más RAM).
 
 Primera vez: copiar `device/secrets_example.py` a `device/secrets.py` y completar
 (el SSID va exacto, con el espacio final: `"IA-KJ "`).
@@ -134,8 +140,9 @@ motivo del reinicio) se prueba en CPython:
 python3 -m unittest discover -s tests
 ```
 
-`deploy.py` también sirve de revisión de sintaxis: `mpy-cross` 1.29 rechaza lo que
-MicroPython 1.29 no entiende.
+`deploy.py` también sirve de revisión de sintaxis: `mpy-cross` 1.23 rechaza lo que
+MicroPython 1.23 no entiende (no los métodos que faltan, como `startswith` con
+tupla: eso solo aparece al ejecutar).
 
 ## API
 
@@ -215,7 +222,32 @@ Un **segundo** crecimiento querría +112 KB y se llevaría todo lo que queda.
   - `mem.growths`, más el aviso `el montón de Python creció X → Y KB`.
   - Aviso `ESP-IDF bajo` cuando el libre baja de 8 KB.
   - `python tools/deploy.py memprofile`: RAM viva que agrega cada módulo al
-    importarse. Dice dónde recortar para quedar por debajo de 56 KB.
+    importarse. Dice dónde recortar para quedar por debajo de 56 KB. Desde 0.6.1
+    separa los módulos **residentes** de los **bajo demanda** y da el subtotal
+    residente.
+
+**Carga bajo demanda (0.6.1, MicroPython 1.23).** Como el montón crece hasta el
+**pico** y no devuelve esa memoria a ESP-IDF, lo que se usa una vez o de vez en
+cuando se importa, se usa y se descarga (`core/lazy.py`: se quita de
+`sys.modules` y del paquete; el GC libera su bytecode):
+
+| Módulo | Cuándo se carga |
+|---|---|
+| `appboot.py` | el arranque de `app.main()`; se descarga al terminar la etapa web |
+| `system/bootinfo.py` | solo en `boot.py`; el estado queda en `system/bootstate.py` (~1 KB residente) |
+| `system/bootview.py`, `system/events.py` | `/api/status`, avisos del modo degradado, anotar en `/events.txt` (`core.lazy.event`) |
+| `web/api_status.py` | cada `/api/status` (el generador lo retiene mientras transmite) |
+| `rtd/setup.py` | apertura del SPI y 1.ª conversión descartada de las PT100 |
+| `core/settings.py`, `core/history.py` | editar la configuración, `/api/channels`, `/api/history` |
+| `sync/tlstest.py`, `sync/tlsctx.py` | durante `deploy.py tlstest`; el resultado queda en `/tlstest.json` |
+| `ble/capture.py` | solo con `BLE_PERMIN_KEEP` > 0 (apagado por defecto desde 0.6.1) |
+
+⚠ Nada que siga vivo (tarea, closure, callback) puede definirse en un módulo que se
+descarga: retendría el módulo entero. Medido en MicroPython 1.23 unix de 32 bits
+con la app completa: en reposo 109,3 → 96,8 KB vivos (−12,4 KB); pico al terminar
+la etapa web 112,6 → 104,3 KB; pico durante `/api/status` 112,8 → ~104,5 KB. En la
+tarjeta los valores absolutos difieren (radios reales, sin módulos falsos); la
+diferencia es la que cuenta.
 
 ## Resultado de la sonda TLS (2026-12-15)
 
