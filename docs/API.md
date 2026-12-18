@@ -128,7 +128,10 @@ antes del siguiente. **Clientes propios (Roku, scripts): reintentar ante 503** y
 abrir conexiones en paralelo.
 
 `/api/status` → `mem`: `gc_free` / `gc_min_free` (montón de Python, actual y
-mínimo desde el arranque), `idf_free`, `idf_largest` (bloque contiguo mayor: el que
+mínimo desde el arranque; en la 1.23 `gc_free` incluye el bloque de ESP-IDF al que
+el montón podría crecer), `gc_real_free_est` (libre REAL: `gc_free` − `idf_largest`;
+sobre él se evalúan `MEM_WARN_BYTES` 12000 y `MEM_CRITICAL_BYTES` 4000 desde
+0.6.1), `gc_alloc` (vivo), `gc_heap_est` (tamaño estimado del montón), `idf_free`, `idf_largest` (bloque contiguo mayor: el que
 importa para TLS), `idf_min_free`, y `stages` con la memoria tras cada etapa del arranque.
 ⚠ `idf_min_free` es la **suma de los mínimos de cada región desde el arranque**
 (ocurridos en momentos distintos, incluido el arranque de WiFi y BLE): es una cota
@@ -144,13 +147,19 @@ o más de `HTTP_RESPONSE_MAX_S`), `mem_busy` (503 porque ESP-IDF ya estaba bajo 
 piso al llegar la petición), `wd_cancels` y `restarts` (acciones del watchdog
 lógico del servidor, `web/watchdog.py`).
 
-Configuración HTTP (`config.py`): `HTTP_CHUNK` 512 B; un trozo solo se escribe si
-ESP-IDF libre ≥ `HTTP_IDF_FLOOR` (6144) + 2×trozo, si no espera hasta
+Configuración HTTP (`config.py`, 0.6.1 para la 1.23): `HTTP_CHUNK` 384 B,
+`HTTP_MAX_CONN` 1; un trozo solo se escribe si ESP-IDF libre ≥ `HTTP_IDF_FLOOR`
+(5120) + 2×trozo = 5888 B, si no espera hasta
 `HTTP_IDF_WAIT_MS` (2 s) y corta. `HTTP_TIMEOUT_S` (3 s) en lecturas,
 `HTTP_RESPONSE_MAX_S` (20 s) por respuesta, `HTTP_BUSY_MAX_S` (30 s) y
 `HTTP_STALL_S` (120 s) para el watchdog: ocupado >30 s → cancela la respuesta;
 >60 s → reinicia el servidor; 2 min sin servir con clientes esperando → reinicia el
 servidor y, si se repite sin servir nada, `machine.reset()` con `why=web_hung`.
+
+`/api/status` → `storage` (desde 0.6.1): además de `days`, `records`, `free_kb`…,
+`vfs_kb` (tamaño del VFS) y `min_free_kb` (piso libre: el menor entre
+`STORE_MIN_FREE_KB` y el 25 % del VFS). `ble_min` sigue presente pero con `rows`
+vacío mientras `BLE_PERMIN_KEEP` = 0 (por defecto desde 0.6.1).
 
 `/api/status` → `console`: `rx` y `ctrl_c`, bytes recibidos por la UART del REPL
 desde el arranque (la app los ignora; con el USB desconectado indican RX0

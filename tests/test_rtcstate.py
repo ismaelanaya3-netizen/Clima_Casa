@@ -71,5 +71,41 @@ class TestHealth(unittest.TestCase):
         self.assertEqual(self.boot(b"why=deploy", 1), "none")
 
 
+class TestMemThresholds(unittest.TestCase):
+    """MEM_WARN/CRITICAL se evalúan sobre el libre REAL (0.6.1, MicroPython 1.23)."""
+
+    def setUp(self):
+        import importlib
+
+        from system import health
+        self.h = importlib.reload(health)
+        self.restarts = []
+        self.h.restart = lambda why, **k: self.restarts.append(why)
+
+    def snap(self, gc_free, real):
+        self.h.snapshot = lambda: {"gc_free": gc_free, "gc_alloc": 90000, "gc_min_free": 0,
+                                   "gc_real_free_est": real, "gc_heap_est": 90000 + real,
+                                   "idf_free": 8000, "idf_largest": gc_free - real,
+                                   "idf_min_free": 0}
+
+    def test_gc_free_with_idf_block_is_not_enough(self):
+        import config
+
+        self.snap(20000, config.MEM_CRITICAL_BYTES - 1)   # gc_free alto, libre real bajo
+        for _ in range(config.MEM_CRITICAL_CHECKS):
+            self.h.check()
+        self.assertEqual(self.restarts, ["mem_low"])
+
+    def test_recovery_resets_count(self):
+        import config
+
+        self.snap(20000, config.MEM_CRITICAL_BYTES - 1)
+        self.h.check()
+        self.snap(20000, config.MEM_WARN_BYTES)
+        for _ in range(config.MEM_CRITICAL_CHECKS):
+            self.h.check()
+        self.assertEqual(self.restarts, [])
+
+
 if __name__ == "__main__":
     unittest.main()

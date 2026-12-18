@@ -206,16 +206,19 @@ def check():
     s = snapshot()
     _watch_growth(s)
     _mark(s)
-    if s["gc_free"] < config.MEM_CRITICAL_BYTES:
+    # Sobre el libre REAL: gc.mem_free() de la 1.23 cuenta también el bloque de
+    # ESP-IDF al que el montón podría crecer (y que WiFi/BLE/TLS necesitan).
+    real = s["gc_real_free_est"]
+    if real < config.MEM_CRITICAL_BYTES:
         _critical += 1
-        log.error("mem", "crítica: gc libre %d (%d/%d)", s["gc_free"], _critical,
+        log.error("mem", "crítica: gc libre real %d (%d/%d)", real, _critical,
                   config.MEM_CRITICAL_CHECKS)
         if _critical >= config.MEM_CRITICAL_CHECKS:
             restart("mem_low")
     else:
         _critical = 0
-        if s["gc_free"] < config.MEM_WARN_BYTES:
-            log.warn("mem", "baja: gc libre %d", s["gc_free"])
+        if real < config.MEM_WARN_BYTES:
+            log.warn("mem", "baja: gc libre real %d", real)
     low = s["idf_free"] < config.IDF_WARN_BYTES
     if low != _idf_low:   # solo al cruzar el umbral
         _idf_low = low

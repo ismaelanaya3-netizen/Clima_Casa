@@ -143,10 +143,13 @@ HTTP_PORT = 80
 HTTP_MAX_CONN = 1         # respuestas a la vez; otra petición recibe 503 (memoria ESP-IDF)
 HTTP_MAX_OPEN = 2         # sockets abiertos (incl. preconexiones del navegador); más → se cierran
 HTTP_TIMEOUT_S = 3        # para recibir la petición completa
-HTTP_CHUNK = 512          # bytes por escritura (ver el freno por memoria en web/server.py)
+HTTP_CHUNK = 384          # bytes por escritura (ver el freno por memoria en web/server.py)
 HTTP_PACE_MS = 0          # pausa extra entre trozos (el freno por memoria ya regula)
-HTTP_IDF_FLOOR = 6144     # ESP-IDF libre que una respuesta nunca debe perforar: un trozo
-                          # se escribe solo si hay FLOOR + 2 × CHUNK libres…
+HTTP_IDF_FLOOR = 5120     # ESP-IDF libre que una respuesta nunca debe perforar: un trozo
+                          # se escribe solo si hay FLOOR + 2 × CHUNK libres (5888 B)…
+                          # 1.23: era 6144 + 1024 = 7168, casi todo el reposo (~8 KB) →
+                          # esperas (idf_waits). Bajarlo solo si memprofile y
+                          # /api/status lo justifican: este piso evitó los cuelgues de 0.5.2.
 HTTP_IDF_WAIT_MS = 2000   # …si no vuelve en este tiempo, la respuesta se corta
 HTTP_RESPONSE_MAX_S = 20  # respuesta completa; más → se corta y se cierra
 HTTP_BUSY_MAX_S = 30      # watchdog lógico: respuesta en curso más tiempo → se cancela
@@ -164,14 +167,18 @@ WDT_TIMEOUT_MS = 90000
 # WiFi con la potencia de TX limitada a esto (dBm; de fábrica ~20).
 WIFI_TXPOWER_DEGRADED = 8.5
 MEM_CHECK_S = 10
-MEM_WARN_BYTES = 20000      # gc.mem_free() por debajo → aviso
-MEM_CRITICAL_BYTES = 8000   # por debajo durante MEM_CRITICAL_CHECKS → reinicio
+# Umbrales sobre el libre REAL del montón (/api/status → mem.gc_real_free_est =
+# gc.mem_free() menos el bloque de ESP-IDF que la 1.23 suma). Provisionales para
+# la 1.23 (0.6.1): ajustar con memprofile y /api/status.
+MEM_WARN_BYTES = 12000      # por debajo → aviso
+MEM_CRITICAL_BYTES = 4000   # por debajo durante MEM_CRITICAL_CHECKS → reinicio
 MEM_CRITICAL_CHECKS = 3
 LOG_RING = 16               # últimos eventos en /api/status (sin la línea de estado)
 STATUS_LOG_S = 60           # línea de estado por serial
 GC_THRESHOLD_BYTES = 8192   # gc.threshold(): recolecta cada N bytes asignados
 MEM_MARKS_S = (180, 600, 1800, 3600, 6 * 3600, 24 * 3600)  # fotos de memoria
-IDF_WARN_BYTES = 8000       # ESP-IDF libre por debajo → aviso (WiFi/BLE/TLS reservan ahí)
+IDF_WARN_BYTES = 6000       # ESP-IDF libre por debajo → aviso (WiFi/BLE/TLS reservan ahí;
+                            # en la 1.23 el reposo ronda 8 KB)
 
 # ---------------------------------------------------------------------------
 # Agregación y almacenamiento (fase 3)
