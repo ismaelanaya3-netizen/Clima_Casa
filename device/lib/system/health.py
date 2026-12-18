@@ -50,20 +50,35 @@ _UNEXPECTED = ("mem_low", "crash", "sync_crash", "hard?", "wdt", "kbd", "main_er
                "web_hung")
 
 
+# Tras un encendido solo siguen valiendo el contador de arranques y la etapa.
+_KEEP_PWRON = ("bt", "bn", "dg", "sg", "lu")
+
+
 def begin():
     """Leer el motivo y dejar en la RTC solo las claves persistentes."""
     global hw, app
+    from system import bootinfo
+
     c = machine.reset_cause()
     hw = _CAUSES.get(c, "unknown(%d)" % c)
-    st = rtcstate.read() if hw != "pwron" else {}
+    # reset_cause() da "pwron" también para un BROWNOUT: el registro de hardware
+    # lo separa (bootinfo). Tras un brownout la RTC SÍ conserva su contenido.
+    if bootinfo.idf == "BROWNOUT":
+        hw = "brownout"
+    st = rtcstate.read()
     why = st.pop("why", None)
     risk = st.pop("risk", None)
     st.pop("sync", None)
     st.pop("sr", None)
+    if hw == "pwron":       # encendido o pin EN: lo de la RTC es de antes del corte
+        why = risk = None
+        st = {k: v for k, v in st.items() if k in _KEEP_PWRON}
     if why:
         app = why
     elif risk:
         app = "%s@%s" % ("hard" if hw == "hard" else hw, risk)
+    elif hw == "brownout":
+        app = "brownout@%s" % (bootinfo.prev or "?")
     elif hw == "hard":
         app = "hard?"
     elif hw == "wdt":

@@ -41,6 +41,9 @@ def load_last():
                  s.get("idf_largest"), (s.get("detail") or "")[:48])
 
 
+paused = False      # modo degradado (ciclo de reinicios): sin modo envío
+
+
 def _go(reason, **extra):
     extra = {k: v for k, v in extra.items() if v is not None}
     log.warn("sync", "reinicio en modo envío (%s)", reason)
@@ -53,7 +56,7 @@ def after_record(rec_ts, agg=None):
     agg: el agregador. Su ventana en curso (las muestras tomadas desde el
     cierre del registro) se guarda en la RTC (clave ag) y app.py la retoma al
     volver: el reinicio no deja ese registro con menos muestras ni sin dato."""
-    if not config.SYNC_ENABLED or not wifi.connected():
+    if paused or not config.SYNC_ENABLED or not wifi.connected():
         return False
     if (rec_ts + config.AGG_WINDOW_S) % config.SYNC_EVERY_S:
         return False
@@ -63,7 +66,7 @@ def after_record(rec_ts, agg=None):
 
 def request_urgent(now_ts):
     """Envío inmediato (alertas). False si el límite de frecuencia lo impide."""
-    if not config.SYNC_ENABLED:
+    if paused or not config.SYNC_ENABLED:
         return False
     try:
         lu = int(rtcstate.read().get("lu") or 0)

@@ -213,7 +213,12 @@ def _status_items():
 
     yield "fw", config.FW_VERSION
     yield "uptime_s", clock.uptime_s()
-    yield "reset", {"hw": health.hw, "app": health.app, "unexpected": health.unexpected()}
+    from system import bootinfo
+
+    r = bootinfo.as_dict()
+    r.update(hw=health.hw, app=health.app, unexpected=health.unexpected())
+    yield "reset", r
+    r = None
     m = health.snapshot()
     m["growths"] = health.growths
     m["stages"] = [{"stage": n, "gc_free": g, "idf_free": i, "idf_largest": b, "gc_heap_est": h}

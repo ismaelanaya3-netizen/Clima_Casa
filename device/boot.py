@@ -8,6 +8,16 @@ import micropython
 # El REPL/raw REPL lo reactiva por su cuenta al ejecutar cada orden.
 micropython.kbd_intr(-1)
 
+# LO PRIMERO (antes de WiFi/BLE): motivo de este arranque, etapa a la que llegó
+# el anterior y contador de arranques → /events.txt (una línea) y RTC.
+# Un ciclo de reinicios activa el modo degradado (ver system/bootinfo.py).
+try:
+    from system import bootinfo
+
+    bootinfo.record()
+except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+    print("[boot] sin registro de arranque: %r" % e)
+
 import gc
 
 gc.collect()

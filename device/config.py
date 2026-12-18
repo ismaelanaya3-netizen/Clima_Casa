@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.5.6-mpy"
+FW_VERSION = "0.5.7-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -153,6 +153,9 @@ HTTP_STALL_S = 120        # clientes rechazados y nada servido → reiniciar ser
 # llamada bloqueante. ⚠ En ESP32 el WDT no se puede detener y sobrevive al
 # soft reboot (Ctrl-D): para trabajar en el REPL usar el modo seguro.
 WDT_TIMEOUT_MS = 90000
+# Ciclo de reinicios (system/bootinfo.py): en modo degradado 1, BLE apagado y
+# WiFi con la potencia de TX limitada a esto (dBm; de fábrica ~20).
+WIFI_TXPOWER_DEGRADED = 8.5
 MEM_CHECK_S = 10
 MEM_WARN_BYTES = 20000      # gc.mem_free() por debajo → aviso
 MEM_CRITICAL_BYTES = 8000   # por debajo durante MEM_CRITICAL_CHECKS → reinicio

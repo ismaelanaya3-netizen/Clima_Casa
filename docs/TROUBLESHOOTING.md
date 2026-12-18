@@ -432,3 +432,44 @@ repl". Desde 0.5.6b `deploy.py` abre con DTR/RTS en False (`open_serial`), repit
 la orden cada 0,25 s durante 20 s (llega aunque la tarjeta se reinicie y avisa
 si ve un arranque), reintenta el camino viejo 3 veces, y `main.py` crea
 `/safemode` al recibir la orden en la ventana de arranque.
+
+## Ciclo de reinicios (solo con la fuente, sin USB)
+
+Desde 0.5.7, `boot.py` anota **lo primero**, antes de WiFi y BLE, una línea
+`boot` en `/events.txt` por arranque (últimas 30; `/api/status` →
+`boot_events` y `reset`; también en el serial: `[boot] …`):
+
+```
+pwron/BROWNOUT(15) gpio0=1 prev=wifi n=4 LOOP dg=1
+```
+
+= `machine.reset_cause()` / motivo estilo ESP-IDF (registro de hardware), nivel
+de GPIO0, etapa que alcanzó el arranque ANTERIOR, arranques no planeados en
+2 min.
+
+⚠ `machine.reset_cause()` de MicroPython 1.22 da **`pwron` también para un
+brownout** (caída de tensión). Por eso se lee el registro de hardware: `15` =
+`BROWNOUT`. Un multímetro no ve las caídas de microsegundos que provoca la
+calibración de la radio WiFi al encenderse (picos de ~400–500 mA): 3,34 V
+estables en el multímetro no descartan un brownout.
+
+| `idf` | `prev` | Lectura |
+|---|---|---|
+| `BROWNOUT` | `wifi` o `ble` | la fuente no aguanta el pico de la radio: condensador de 470–1000 µF + 100 nF entre 3,3 V y GND junto al módulo, cables cortos, regulador de ≥ 1 A |
+| `PANIC` | cualquiera | cuelgue (Guru Meditation): ver serial y `/lasterror.txt` |
+| `TASK_WDT` | cualquiera | el WDT de 90 s cortó un bloqueo |
+| `POWERON` | `-` | encendido real o pin EN (la RTC se pierde) |
+
+Más de 3 arranques no planeados en 2 min → `boot_loop` y **modo degradado**
+(sobrevive a reinicios; se borra con `deploy.py run`/despliegue o un corte):
+
+- **1**: sin BLE, WiFi con potencia de TX limitada (`WIFI_TXPOWER_DEGRADED`,
+  8,5 dBm) y sin modo envío. La web queda disponible.
+- **2** (más de 8 arranques): también sin WiFi; la tarjeta sigue arriba y
+  guardando PT100. Si con 2 deja de reiniciarse, la radio WiFi es el disparador.
+
+Durante el ciclo solo se escribe la línea `boot` (y pasados 10 arranques, una
+de cada 10). Tras 2 min arriba el contador vuelve a 0.
+
+Modo seguro con el botón: BOOT presionado **≥ 1 s seguido** al terminar la
+ventana de 2 s (un nivel bajo momentáneo ya no basta).

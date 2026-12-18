@@ -157,7 +157,16 @@ desde el arranque (la app los ignora; con el USB desconectado indican RX0
 flotando). `boot_events`: últimas 20 líneas de `/events.txt` (persistente):
 `{ts, up, kind, detail}` con `kind` = `safe`, `safe_timeout`, `kbd`, `uart_rx`,
 `uart_rx_boot`, `uart_safe`, `uart_sync` (ver TROUBLESHOOTING → Caída sin USB).
-`reset.app` puede ser además `kbd`, `main_err`, `safe_timeout`, `web_hung`.
+`reset.app` puede ser además `kbd`, `main_err`, `safe_timeout`, `web_hung`,
+`brownout@<etapa>`.
+
+`/api/status` → `reset` (desde 0.5.7) suma: `cause` (`machine.reset_cause()`),
+`idf` (equivalente de `esp_reset_reason`: `POWERON`, `BROWNOUT`, `PANIC`, `SW`,
+`TASK_WDT`, `INT_WDT`, `WDT`, `DEEPSLEEP`), `raw` (registro de hardware
+`RTC_CNTL_RESET_STATE_REG`, 15 = brownout), `prev_stage` (etapa que alcanzó el
+arranque anterior: `boot`, `rtd`, `wifi`, `ble`, `web`, `app`, `safe`, `sync`),
+`gpio0`, `boots` (arranques no planeados seguidos en 2 min), `boot_loop` y
+`degraded` (0, 1 = sin BLE y WiFi a `WIFI_TXPOWER_DEGRADED` dBm, 2 = sin radios).
 
 `/api/latest` (campo nuevo, compatible v1): un canal lleva `"suspect": true` cuando
 la última lectura de temperatura fue un salto brusco rechazado (más de `JUMP_C`

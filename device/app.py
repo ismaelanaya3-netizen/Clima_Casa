@@ -23,7 +23,7 @@ from rtd import manager as rtd
 from storage import record
 from storage.store import Store
 from sync import trigger
-from system import console, health, led, log, ntp, rtcstate, wifi
+from system import bootinfo, console, health, led, log, ntp, rtcstate, wifi
 from web import api, server
 from web import watchdog as web_watchdog
 
@@ -161,6 +161,14 @@ async def main():
              health.hw, health.app)
     if health.unexpected():
         log.warn("sys", "el reinicio anterior fue ANÓMALO (%s): ver TROUBLESHOOTING", health.app)
+    log.info("sys", "arranque: %s/%s(%s), etapa anterior %s, %d arranque(s) seguidos%s",
+             bootinfo.cause, bootinfo.idf, bootinfo.raw, bootinfo.prev, bootinfo.boots,
+             " — MODO DEGRADADO %d" % bootinfo.degraded if bootinfo.degraded else "")
+    if bootinfo.degraded:
+        log.warn("sys", "ciclo de reinicios: %s (ver TROUBLESHOOTING → Ciclo de reinicios)",
+                 "sin BLE, WiFi a %s dBm, sin modo envío" % config.WIFI_TXPOWER_DEGRADED
+                 if bootinfo.degraded == 1 else "sin BLE ni WiFi")
+        trigger.paused = True
     trigger.load_last()
     health.stage("arranque")
 
@@ -185,6 +193,7 @@ async def main():
                         int(round(getattr(config, "JUMP_C", {}).get("ble", 0) * 100)),
                         getattr(config, "JUMP_CONFIRM", 3))
     try:
+        bootinfo.stage("rtd")
         samples = rtd.start()
         asyncio.create_task(rtd.task())
     except Exception as e:  # noqa: BLE001 — sin PT100 el resto sigue
@@ -200,15 +209,21 @@ async def main():
     unload("core.settings")            # ~4 KB: se vuelve a cargar solo al editar
     health.stage("rtd")
 
-    if secrets is None or not getattr(secrets, "WIFI_SSID", ""):
+    bootinfo.stage("wifi")
+    if bootinfo.degraded >= 2:
+        log.warn("wifi", "modo degradado 2: WiFi apagado")
+    elif secrets is None or not getattr(secrets, "WIFI_SSID", ""):
         log.error("wifi", "falta secrets.py con WIFI_SSID/WIFI_PASS (ver secrets_example.py)")
     else:
-        wifi.init()
+        wifi.init(config.WIFI_TXPOWER_DEGRADED if bootinfo.degraded else None)
         asyncio.create_task(wifi.task(secrets.WIFI_SSID, secrets.WIFI_PASS))
         asyncio.create_task(ntp.task())
     health.stage("wifi")
 
+    bootinfo.stage("ble")
     try:
+        if bootinfo.degraded:
+            raise OSError("modo degradado: BLE apagado")
         health.risk("ble_init")       # un cuelgue aquí se informa como hard@ble_init
         slot = {c.id: i for i, c in enumerate(ble)}
 
@@ -224,6 +239,7 @@ async def main():
         health.risk(None)
     health.stage("ble")
 
+    bootinfo.stage("web")
     api.register(server.routes, server.post_routes)
     await server.start()
     asyncio.create_task(web_watchdog.run())    # watchdog lógico del servidor web
@@ -237,8 +253,13 @@ async def main():
     asyncio.create_task(_mem_task())
     asyncio.create_task(led.task())
 
+    bootinfo.stage("app")
+    stable = False
     last_status = clock.ms()
     while True:
+        if not stable and clock.uptime_s() >= bootinfo.LOOP_WINDOW_S:
+            stable = True             # 2 min arriba: el contador de arranques vuelve a 0
+            rtcstate.update(bn=None, bt=None)
         clock.update()
         health.feed()
         led.pattern = _led_pattern()

@@ -53,8 +53,11 @@ def _status_text():
     return "%s (%s)" % (_STATUS.get(s, "?"), s)
 
 
-def init():
-    """Enciende la radio (síncrono) para que mem.stage("wifi") mida su costo."""
+def init(txpower=None):
+    """Enciende la radio (síncrono) para que mem.stage("wifi") mida su costo.
+
+    txpower: potencia máxima de transmisión en dBm (modo degradado ante un ciclo
+    de reinicios; menos corriente en los picos de TX). None = la de fábrica."""
     global _wlan
     if _wlan is not None:
         return
@@ -64,6 +67,12 @@ def init():
         pass
     _wlan = network.WLAN(network.STA_IF)
     _wlan.active(True)
+    if txpower is not None:
+        try:
+            _wlan.config(txpower=txpower)
+            log.warn("wifi", "potencia de TX limitada a %s dBm", txpower)
+        except Exception as e:  # noqa: BLE001
+            log.error("wifi", "no se pudo limitar la potencia de TX: %r", e)
 
 
 async def task(ssid, password):

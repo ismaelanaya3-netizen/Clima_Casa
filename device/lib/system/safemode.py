@@ -92,7 +92,7 @@ def start(reason):
     if d is None or not 0 < d - _now() <= HOLD_S:
         d = _now() + DEFAULT_S
         rtcstate.update(sd=d)
-        events.add("safe", reason)
+        events.add("safe", reason, force=True)
     _arm()
     return d - _now()
 

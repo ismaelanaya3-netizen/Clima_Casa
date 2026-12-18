@@ -4,7 +4,8 @@
 # vía para cambiar el código. Por eso la aplicación (y el watchdog, que en
 # ESP32 no se puede detener) solo arrancan si:
 #   - NO existe el archivo /safemode   (lo crea/borra tools/deploy.py),
-#   - el botón BOOT (GPIO0) NO está presionado al terminar la ventana de 2 s, y
+#   - el botón BOOT (GPIO0) NO está presionado (≥ 1 s seguido) al terminar la
+#     ventana de 2 s, y
 #   - tools/deploy.py no envió la orden de modo seguro (system/console.py).
 #
 # Ctrl-C DESACTIVADO (micropython.kbd_intr(-1)) desde la primera línea: sin
@@ -41,6 +42,7 @@ import os
 PIN_BOOT = 0
 SAFE_FLAG = "/safemode"
 WINDOW_S = 2
+BOOT_HOLD_MS = 1000
 
 
 def _led(v):
@@ -97,9 +99,15 @@ def _safe_reason(order):
         return "existe " + SAFE_FLAG
     except OSError:
         pass
-    if machine.Pin(PIN_BOOT, machine.Pin.IN, machine.Pin.PULL_UP).value() == 0:
-        return "botón BOOT presionado"
-    return None
+    # BOOT debe estar presionado de forma SOSTENIDA ≥ BOOT_HOLD_MS: un nivel bajo
+    # momentáneo (ruido, fuente que arranca) no deja la tarjeta en modo seguro.
+    pin = machine.Pin(PIN_BOOT, machine.Pin.IN, machine.Pin.PULL_UP)
+    t0 = time.ticks_ms()
+    while time.ticks_diff(time.ticks_ms(), t0) < BOOT_HOLD_MS:
+        if pin.value():
+            return None
+        time.sleep_ms(20)
+    return "botón BOOT presionado ≥ %d s" % (BOOT_HOLD_MS // 1000)
 
 
 def _save_error(exc):
@@ -152,6 +160,15 @@ def _leave_safe_state():
         pass
 
 
+def _stage(name):
+    try:
+        from system import rtcstate
+
+        rtcstate.update(sg=name)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _main():
     print("\n[main] clima-casa: %d s para BOOT (modo seguro)…" % WINDOW_S)
     order, m = _window()
@@ -162,6 +179,7 @@ def _main():
     reason = _safe_reason(order)
 
     if reason:
+        _stage("safe")
         try:
             from system import rtcstate
 
@@ -186,6 +204,7 @@ def _main():
     _led(0)
     _leave_safe_state()
     if _sync_requested():
+        _stage("sync")
         try:
             from sync import runner
 
