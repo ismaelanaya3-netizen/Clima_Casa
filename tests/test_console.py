@@ -44,6 +44,33 @@ class TestMatcher(unittest.TestCase):
         self.assertIn("CARPETA", nf)
         self.assertIsNone(deploy.diagnose("Traceback ... ValueError"))
 
+    def _versions(self, board_out, cross_out, use_mpy=True):
+        import types
+
+        saved = deploy.mpremote, deploy.find_mpy_cross
+        self.addCleanup(lambda: (setattr(deploy, "mpremote", saved[0]),
+                                 setattr(deploy, "find_mpy_cross", saved[1])))
+        deploy.mpremote = lambda *a, **k: types.SimpleNamespace(stdout=board_out, returncode=0)
+        deploy.find_mpy_cross = lambda: (["mpy-cross"], cross_out)
+        return deploy.check_versions("COM7", use_mpy)
+
+    def test_versions_must_match_board(self):
+        ok = "MicroPython v1.23.0 on 2024-06-01; mpy-cross emitting mpy v6.3"
+        bad = "MicroPython v1.29.0 on 2026-01-01; mpy-cross emitting mpy v6.3"
+        self.assertIsNone(self._versions("MPYVER 1.23.0\n", ok))
+        why = self._versions("MPYVER 1.23.0\n", bad)
+        self.assertIn("mpy-cross==1.23.0", why)
+        self.assertIsNone(self._versions("MPYVER 1.23.0\n", bad, use_mpy=False))
+        self.assertIn("no se pudo leer", self._versions("Traceback", ok))
+
+    def test_requirements_pin_board_version(self):
+        import deploy_build
+
+        req = open(os.path.join(os.path.dirname(deploy_build.__file__), "requirements.txt")).read()
+        self.assertIn(deploy_build.PIP_MPY_CROSS, req)
+        self.assertIn("mpremote==1.29.0", req)
+        self.assertEqual(deploy_build.PIP_MPY_CROSS, "mpy-cross==" + deploy_build.BOARD_MPY)
+
     def test_tls_order(self):
         m = console.Matcher()
         self.assertEqual(feed(m, b"xx\r" + console.TOKEN_TLS + b"\r"), ["tls"])

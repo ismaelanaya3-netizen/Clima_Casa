@@ -14,8 +14,10 @@ device/lib/system/console.py). Cada despliegue sigue esta secuencia:
   2. espera el arranque en modo seguro (main.py no inicia la app ni el WDT) y
      llama a safemode.hold(): el modo seguro volvería solo al normal a los
      10 min; con hold() el plazo pasa a 30 min;
-  3. copia los archivos (lib/ y app.py precompilados a .mpy con mpy-cross 1.29,
-     www/ comprimido con gzip) y borra la variante .py/.mpy que sobre;
+  3. verifica que mpy-cross sea de la misma versión mayor.menor que la tarjeta
+     (sys.implementation); si no, no copia nada y vuelve a la app;
+     copia los archivos (lib/ y app.py precompilados a .mpy, www/ comprimido con
+     gzip) y borra la variante .py/.mpy que sobre;
   4. borra /safemode y hace machine.reset(): arranca la app nueva.
 
 Uso (desde la raíz del repo):
@@ -44,8 +46,8 @@ Puerto: --port COM7 (por defecto), o variable de entorno CLIMA_PORT
 ⚠ Cierra Thonny (o cualquier monitor serial) antes: el puerto COM solo admite
 un programa a la vez.
 
-Requisitos: pip install -r tools/requirements.txt  (mpremote 1.29, mpy-cross 1.29)
-La tarjeta tiene MicroPython 1.29.0 (mpy v6.3): mpy-cross debe ser 1.29.
+Requisitos: pip install -r tools/requirements.txt  (mpremote 1.29.0, mpy-cross 1.23.0)
+La tarjeta tiene MicroPython 1.23.0 (mpy v6.3): mpy-cross debe ser 1.23.x.
 """
 import argparse
 import os
@@ -53,8 +55,9 @@ import subprocess
 import sys
 import time
 
-from deploy_build import (DEVICE, MKDIRS, OBSOLETE, PRESERVE, build, counterpart,
-                          find_mpy_cross, remote_dirs)
+from deploy_build import (BOARD_MPY, DEVICE, MKDIRS, OBSOLETE, PIP_MPY_CROSS, PRESERVE,
+                          build, counterpart, find_mpy_cross, remote_dirs, same_minor,
+                          version_of)
 
 # Antes de reiniciar se anota el motivo en la memoria RTC (system/rtcstate):
 # así el arranque siguiente informa app=deploy y no "hard?" (cuelgue).
@@ -236,6 +239,30 @@ def leave_safe(port):
     print("✓ la app arranca en ~3 s (ver: python tools/deploy.py logs)")
 
 
+def check_versions(port, use_mpy):
+    """MicroPython de la tarjeta vs mpy-cross: un .mpy de otra versión puede no
+    importar (o importar con otro bytecode). → None si está bien, o el motivo."""
+    r = mpremote(port, "exec", "import sys; print('MPYVER %d.%d.%d' %"
+                 " sys.implementation.version[:3])", check=False, quiet=True)
+    out = r.stdout or ""
+    board = version_of(out.split("MPYVER", 1)[-1]) if "MPYVER" in out else None
+    if board is None:
+        return "no se pudo leer la versión de MicroPython de la tarjeta: %s" % out.strip()
+    print("  tarjeta: MicroPython %d.%d.%d" % board)
+    if not same_minor(board, version_of(BOARD_MPY)):
+        print("  ⚠ el proyecto está probado en %s (ver TROUBLESHOOTING → Versiones)"
+              % BOARD_MPY)
+    if not use_mpy:
+        return None
+    cross = version_of(find_mpy_cross()[1])
+    if not same_minor(board, cross):
+        return ("mpy-cross %s no corresponde a la tarjeta (%d.%d.%d). Instala la misma"
+                " versión:\n  \"%s\" -m pip install mpy-cross==%d.%d.%d\n(o --no-mpy)"
+                % ("%d.%d.%d" % cross if cross else "?", board[0], board[1], board[2],
+                   sys.executable, board[0], board[1], board[2]))
+    return None
+
+
 def deploy(port, use_mpy):
     files = build(use_mpy)
     secrets = os.path.join(DEVICE, "secrets.py")
@@ -246,6 +273,10 @@ def deploy(port, use_mpy):
     print("→ %d archivos, %.1f KB" % (len(files), total / 1024))
 
     enter_safe(port)
+    why = check_versions(port, use_mpy)
+    if why:
+        leave_safe(port)
+        raise SystemExit("✗ No se copió nada: " + why)
 
     # Carpetas primero, padres incluidos: en una tarjeta recién flasheada no existe ni
     # /lib (antes solo se creaban las que tienen archivos, y el error se ignoraba).
@@ -303,10 +334,11 @@ def main():
                                                                          sys.executable))
     if a.action == "deploy" and not a.no_mpy and find_mpy_cross()[0] is None:
         raise SystemExit(
-            "Falta mpy-cross 1.29 en este Python (%s). Subir .py sin compilar gasta más RAM\n"
-            "al importar (y en esta tarjeta la RAM es el límite). Instálalo:\n"
-            "  \"%s\" -m pip install mpy-cross==1.29.0.post2\n"
-            "o usa --no-mpy para subir .py a propósito." % (sys.executable, sys.executable))
+            "Falta mpy-cross (mpy v6.3) en este Python (%s). Subir .py sin compilar gasta\n"
+            "más RAM al importar (y en esta tarjeta la RAM es el límite). Instálalo:\n"
+            "  \"%s\" -m pip install %s\n"
+            "o usa --no-mpy para subir .py a propósito." % (sys.executable, sys.executable,
+                                                         PIP_MPY_CROSS))
     print("Puerto: %s  (⚠ cierra Thonny antes de continuar)" % a.port)
     if a.action == "deploy":
         deploy(a.port, not a.no_mpy)

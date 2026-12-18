@@ -1,4 +1,5 @@
 # Herramientas de PC para tools/deploy.py
-mpremote==1.29.0
-mpy-cross==1.29.0.post2   # DEBE coincidir con la tarjeta (MicroPython 1.29 → mpy v6.3)
+# La tarjeta corre MicroPython 1.23.0 (ESP32_GENERIC-20240602-v1.23.0.bin).
+mpremote==1.29.0          # compatible con la 1.23; trae la corrección del CP210x
+mpy-cross==1.23.0         # DEBE coincidir con la tarjeta en mayor.menor (deploy.py lo verifica)
 pyserial>=3.5

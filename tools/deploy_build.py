@@ -1,5 +1,6 @@
 """deploy_build.py — Arma build/device/ para tools/deploy.py: lib/ y app.py a .mpy con
-mpy-cross 1.29, www/ en gzip; y las rutas que hay que preparar en la tarjeta.
+mpy-cross (misma versión que la tarjeta: 1.23), www/ en gzip; y las rutas que hay que
+preparar en la tarjeta.
 """
 import gzip
 import os
@@ -23,7 +24,27 @@ SKIP_FILES = {"secrets_example.py"}
 # Archivos del usuario en la tarjeta que nunca se tocan.
 PRESERVE = {"Clean_Max31865.py", "Dirty_Max31865.py"}
 
+# Versión de MicroPython que corre la tarjeta (decisión 0.6.1: nos quedamos en 1.23).
+# mpy-cross debe ser de la MISMA versión mayor.menor: lo verifica deploy.py contra
+# sys.implementation de la tarjeta antes de copiar.
+BOARD_MPY = "1.23.0"
+PIP_MPY_CROSS = "mpy-cross==1.23.0"
+
+
+def version_of(text):
+    """'MicroPython v1.23.0 on …' / '1.23.0' → (1, 23, 0), o None."""
+    import re
+
+    m = re.search(r"(\d+)\.(\d+)\.(\d+)", text or "")
+    return tuple(int(x) for x in m.groups()) if m else None
+
+
+def same_minor(a, b):
+    return a is not None and b is not None and a[:2] == b[:2]
+
+
 def find_mpy_cross():
+    """→ (comando, texto de --version); comando None si falta o no emite mpy v6.3."""
     exe = shutil.which("mpy-cross")
     cmd = [exe] if exe else [sys.executable, "-m", "mpy_cross"]
     try:
@@ -44,9 +65,9 @@ def build(use_mpy):
     if use_mpy:
         mpy_cmd, ver = find_mpy_cross()
         if mpy_cmd is None:
-            print("⚠ mpy-cross 1.29 (mpy v6.3) no encontrado%s; se suben .py."
-                  " Instala: pip install mpy-cross==1.29.0.post2"
-                  % (" (hay: %s)" % ver if ver else ""))
+            print("⚠ mpy-cross (mpy v6.3) no encontrado%s; se suben .py."
+                  " Instala: pip install %s" % (" (hay: %s)" % ver if ver else "",
+                                                PIP_MPY_CROSS))
     files = []
     for dirpath, dirnames, filenames in os.walk(DEVICE):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
