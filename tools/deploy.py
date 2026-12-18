@@ -48,28 +48,13 @@ Requisitos: pip install -r tools/requirements.txt  (mpremote 1.29, mpy-cross 1.2
 La tarjeta tiene MicroPython 1.29.0 (mpy v6.3): mpy-cross debe ser 1.29.
 """
 import argparse
-import gzip
 import os
-import shutil
 import subprocess
 import sys
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DEVICE = os.path.join(ROOT, "device")
-BUILD = os.path.join(ROOT, "build", "device")
-
-# Se suben como .py: main/boot los busca el intérprete por nombre y secrets se
-# edita a mano en la tarjeta. config.py SÍ se precompila (ahorra RAM al
-# importarlo): para cambiarlo, editar en el PC y volver a desplegar.
-KEEP_PY = {"main.py", "boot.py", "secrets.py"}
-# Módulos que ya no existen: se borran de la tarjeta en cada despliegue.
-OBSOLETE = ("lib/system/tlsprobe", "lib/system/reset", "lib/system/wdt", "lib/system/mem")
-# No se suben: referencia o plantillas.
-SKIP_DIRS = {"legacy", "__pycache__"}
-SKIP_FILES = {"secrets_example.py"}
-# Archivos del usuario en la tarjeta que nunca se tocan.
-PRESERVE = {"Clean_Max31865.py", "Dirty_Max31865.py"}
+from deploy_build import (DEVICE, MKDIRS, OBSOLETE, PRESERVE, build, counterpart,
+                          find_mpy_cross, remote_dirs)
 
 # Antes de reiniciar se anota el motivo en la memoria RTC (system/rtcstate):
 # así el arranque siguiente informa app=deploy y no "hard?" (cuelgue).
@@ -85,9 +70,29 @@ SAFE_ON = "f=open('/safemode','w'); f.write('deploy'); f.close()"
 SAFE_OFF = "import os\ntry:\n os.remove('/safemode')\nexcept OSError:\n pass"
 
 
+THONNY = ("⚠ ¿Thonny u otro monitor serial está abierto? Ciérralo: el puerto solo admite"
+          " un programa a la vez.")
+# Texto de mpremote/pyserial cuando el puerto está tomado o no existe.
+_PORT_BUSY = ("failed to access", "could not open port", "access is denied", "permissionerror",
+              "resource busy", "acceso denegado", "no se pudo abrir")
+
+
 def _thonny_hint():
-    print("\n⚠ ¿Thonny u otro monitor serial está abierto? Ciérralo: el puerto solo admite"
-          " un programa a la vez.", file=sys.stderr)
+    print("\n" + THONNY, file=sys.stderr)
+
+
+def diagnose(text):
+    """Pista según la salida de mpremote (None si no hay una clara)."""
+    t = (text or "").lower()
+    if any(k in t for k in _PORT_BUSY):
+        return THONNY
+    if "no such file" in t or "enoent" in t:
+        return ("⚠ Falta un archivo o una CARPETA en la tarjeta (o en el PC): revisa la ruta"
+                " de la línea anterior.")
+    if "could not enter raw repl" in t:
+        return ("⚠ La tarjeta no entró al raw REPL: la app sigue corriendo o se reinició"
+                " (prueba: python tools/deploy.py safe).")
+    return None
 
 
 def mpremote(port, *args, check=True, quiet=False):
@@ -95,8 +100,14 @@ def mpremote(port, *args, check=True, quiet=False):
     r = subprocess.run(cmd, capture_output=quiet, text=True)
     if check and r.returncode != 0:
         if quiet:
-            sys.stderr.write((r.stdout or "") + (r.stderr or ""))
-        _thonny_hint()
+            out = (r.stdout or "") + (r.stderr or "")
+            sys.stderr.write(out)
+            hint = diagnose(out)
+        else:                     # la salida ya se vio en pantalla: no se puede leer
+            hint = ("(Si arriba dice «failed to access» o «could not open port»: " + THONNY
+                    + ")")
+        if hint:
+            print("\n" + hint, file=sys.stderr)
         raise SystemExit("mpremote falló (código %d): %s" % (r.returncode, " ".join(args[:3])))
     return r
 
@@ -225,71 +236,6 @@ def leave_safe(port):
     print("✓ la app arranca en ~3 s (ver: python tools/deploy.py logs)")
 
 
-# ---------------------------------------------------------------- compilación
-
-def find_mpy_cross():
-    exe = shutil.which("mpy-cross")
-    cmd = [exe] if exe else [sys.executable, "-m", "mpy_cross"]
-    try:
-        out = subprocess.run(cmd + ["--version"], capture_output=True, text=True).stdout
-    except OSError:
-        return None, ""
-    if "v6.3" not in out:
-        return None, out.strip()
-    return cmd, out.strip()
-
-
-def build(use_mpy):
-    """Arma build/device/: lista de (archivo_local, ruta_en_tarjeta)."""
-    if os.path.isdir(BUILD):
-        shutil.rmtree(BUILD)
-    os.makedirs(BUILD)
-    mpy_cmd = None
-    if use_mpy:
-        mpy_cmd, ver = find_mpy_cross()
-        if mpy_cmd is None:
-            print("⚠ mpy-cross 1.29 (mpy v6.3) no encontrado%s; se suben .py."
-                  " Instala: pip install mpy-cross==1.29.0.post2"
-                  % (" (hay: %s)" % ver if ver else ""))
-    files = []
-    for dirpath, dirnames, filenames in os.walk(DEVICE):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        rel_dir = os.path.relpath(dirpath, DEVICE).replace(os.sep, "/")
-        rel_dir = "" if rel_dir == "." else rel_dir
-        for name in sorted(filenames):
-            if name in SKIP_FILES or name.endswith((".pyc", ".gz")) or name.startswith("."):
-                continue
-            src = os.path.join(dirpath, name)
-            remote = (rel_dir + "/" + name) if rel_dir else name
-            dst_dir = os.path.join(BUILD, rel_dir)
-            os.makedirs(dst_dir, exist_ok=True)
-            if rel_dir.startswith("www"):
-                dst = os.path.join(dst_dir, name + ".gz")
-                with open(src, "rb") as fi, gzip.open(dst, "wb", 9) as fo:
-                    fo.write(fi.read())
-                files.append((dst, remote + ".gz"))
-            elif name.endswith(".py") and mpy_cmd and name not in KEEP_PY:
-                dst = os.path.join(dst_dir, name[:-3] + ".mpy")
-                subprocess.run(mpy_cmd + ["-o", dst, "-s", remote, src], check=True)
-                files.append((dst, remote[:-3] + ".mpy"))
-            else:
-                dst = os.path.join(dst_dir, name)
-                shutil.copy2(src, dst)
-                files.append((dst, remote))
-    return files
-
-
-def counterpart(remote):
-    """Ruta que hay que borrar en la tarjeta para que no quede una versión vieja."""
-    if remote.endswith(".mpy"):
-        return remote[:-4] + ".py"
-    if remote.endswith(".py") and remote.split("/")[-1] not in KEEP_PY:
-        return remote[:-3] + ".mpy"
-    if remote.endswith(".gz"):
-        return remote[:-3]
-    return None
-
-
 def deploy(port, use_mpy):
     files = build(use_mpy)
     secrets = os.path.join(DEVICE, "secrets.py")
@@ -301,12 +247,18 @@ def deploy(port, use_mpy):
 
     enter_safe(port)
 
-    dirs = sorted({"/" + r.rsplit("/", 1)[0] for _, r in files if "/" in r}, key=len)
+    # Carpetas primero, padres incluidos: en una tarjeta recién flasheada no existe ni
+    # /lib (antes solo se creaban las que tienen archivos, y el error se ignoraba).
+    dirs = remote_dirs(r for _, r in files)
+    r = mpremote(port, "exec", MKDIRS % (dirs,), quiet=True)
+    if "MKDIR_FAIL []" not in (r.stdout or ""):
+        raise SystemExit("No se pudieron crear carpetas en la tarjeta: %s"
+                         % (r.stdout or r.stderr).strip())
+    print("  ✓ %d carpetas listas" % len(dirs))
     stale = [counterpart(r) for _, r in files]
     stale += [o + ext for o in OBSOLETE for ext in (".py", ".mpy")]
     stale = ["/" + s for s in stale if s and s.split("/")[-1] not in PRESERVE]
-    prep = ("import os\nfor d in %r:\n try:\n  os.mkdir(d)\n except OSError:\n  pass\n"
-            "for f in %r:\n try:\n  os.remove(f)\n except OSError:\n  pass\n") % (dirs, stale)
+    prep = "import os\nfor f in %r:\n try:\n  os.remove(f)\n except OSError:\n  pass\n" % (stale,)
     mpremote(port, "exec", prep, quiet=True)
 
     # Copia en tandas (límite de largo de línea de comandos en Windows).

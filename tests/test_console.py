@@ -30,6 +30,20 @@ class TestMatcher(unittest.TestCase):
         self.assertEqual(console.TOKEN_TLS, devtests.TOKEN_TLS)
         self.assertEqual({len(t) for t, _ in console.Matcher().tokens}, {17})
 
+    def test_remote_dirs_include_parents(self):
+        # tarjeta recién flasheada: sin /lib, os.mkdir("/lib/core") falla (ENOENT)
+        d = deploy.remote_dirs(["lib/core/jump.mpy", "lib/alerts/__init__.mpy", "www/index.html.gz",
+                                "main.py", "certs/gts.pem"])
+        self.assertEqual(d, ["/certs", "/lib", "/www", "/lib/alerts", "/lib/core"])
+
+    def test_diagnose_only_blames_thonny_for_busy_port(self):
+        self.assertIn("Thonny", deploy.diagnose("mpremote: failed to access COM7 (it may be in use)"))
+        self.assertIn("Thonny", deploy.diagnose("could not open port 'COM7': PermissionError(13)"))
+        nf = deploy.diagnose("mpremote: cp: lib/alerts/__init__.mpy: No such file or directory")
+        self.assertNotIn("Thonny", nf)
+        self.assertIn("CARPETA", nf)
+        self.assertIsNone(deploy.diagnose("Traceback ... ValueError"))
+
     def test_tls_order(self):
         m = console.Matcher()
         self.assertEqual(feed(m, b"xx\r" + console.TOKEN_TLS + b"\r"), ["tls"])
