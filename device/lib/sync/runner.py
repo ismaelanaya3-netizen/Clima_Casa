@@ -33,7 +33,6 @@ except ImportError:
     esp32 = None
 
 _t0 = time.ticks_ms()
-_ca_cache = {}
 
 
 def _elapsed():
@@ -92,32 +91,24 @@ def _ensure_time():
     return False
 
 
-def _ca(name):
-    if name not in _ca_cache:
-        with open("/certs/%s.pem" % name, "rb") as f:
-            _ca_cache[name] = f.read()
-    return _ca_cache[name]
-
-
 def tls_head(host, ca, verify):
     """HEAD / por HTTPS. → dict con resultado y memoria antes del handshake."""
     import socket
-    import ssl
+
+    from sync import tlsctx
 
     r = {"host": host, "verify": verify}
     s = None
     try:
-        kw = {"server_hostname": host}
         if verify:
-            kw["cert_reqs"] = ssl.CERT_REQUIRED
-            kw["cadata"] = _ca(ca)
+            tlsctx.ca(ca)            # el PEM se lee antes de medir la memoria
         addr = socket.getaddrinfo(host, 443, 0, socket.SOCK_STREAM)[0][-1]
         r.update(_mem())             # memoria justo antes del handshake
         t = time.ticks_ms()
         s = socket.socket()
         s.settimeout(config.SYNC_TLS_TIMEOUT_S)
         s.connect(addr)
-        s = ssl.wrap_socket(s, **kw)
+        s = tlsctx.wrap(s, host, ca, verify)
         s.write(b"HEAD / HTTP/1.0\r\nHost: " + host.encode() + b"\r\nConnection: close\r\n\r\n")
         line = (s.read(48) or b"").split(b"\r\n", 1)[0].decode()
         r["ms"] = time.ticks_diff(time.ticks_ms(), t)
@@ -140,7 +131,8 @@ def _pending():
     from storage.store import Store
 
     n_ble = sum(1 for c in config.CHANNELS if c[2] == "ble")
-    st = Store(config.STORE_DIR, n_ble, len(config.CHANNELS) - n_ble, config.STORE_DAYS)
+    st = Store(config.STORE_DIR, n_ble, len(config.CHANNELS) - n_ble, config.STORE_DAYS,
+               config.STORE_MIN_FREE_KB)
     cur = st.cursor()
     return cur, st.count_after(cur)
 

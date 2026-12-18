@@ -85,6 +85,7 @@ class TestJumpBle(unittest.TestCase):
             r.temp_c100 = temp
             r.hum_p100 = 6000
             return r
+        t.seed(mac, 2500, 6000, -10000)                # referencia: último registro
         t.update(mac, -60, rd(1, 2500), 0)
         t.update(mac, -60, rd(2, 1500), 10000)        # −10 °C: sospechoso
         s = t.get(mac)
@@ -94,6 +95,39 @@ class TestJumpBle(unittest.TestCase):
         for k, pid in enumerate((4, 5, 6)):            # nivel nuevo sostenido
             t.update(mac, -60, rd(pid, 1800 - k), 30000 + k * 10000)
         self.assertEqual((s.temp_c100, s.suspect, s.jumps), (1798, False, 3))
+
+    def test_boot_without_seed_and_plausible_range(self):
+        from ble.bthome import Reading
+        from core.channels import Channels
+        mac = b"\xa4\xc1\x38\x00\x00\x0a"
+        chs = Channels([("x", "X", "ble", "A4:C1:38:00:00:0A")])
+        chs.items[0].t_min, chs.items[0].t_max = 10, 45
+        t = SensorTable(4, jump_c100=300, jump_confirm=3)
+        t.channels = chs
+
+        def rd(pid, temp):
+            r = Reading()
+            r.packet_id = pid
+            r.temp_c100 = temp
+            return r
+        for pid in (1, 2, 3):                          # 55 °C: fuera de 10..45
+            t.update(mac, -60, rd(pid, 5500), pid * 10000)
+        s = t.get(mac)
+        self.assertEqual((s.temp_c100, s.suspect, s.jump_n), (None, True, 0))
+        for pid in (4, 5, 6):                          # sin referencia: 3 coherentes
+            t.update(mac, -60, rd(pid, 2300 + pid), pid * 10000)
+        self.assertEqual((s.temp_c100, s.suspect), (2306, False))
+
+    def test_seed_is_reference_even_if_old(self):
+        from ble.bthome import Reading
+        mac = b"\xa4\xc1\x38\x00\x00\x0b"
+        t = SensorTable(4, jump_c100=300, jump_confirm=3)
+        t.seed(mac, 2400, 5000, -20 * 60000)           # registro de hace 20 min
+        r = Reading()
+        r.packet_id = 1
+        r.temp_c100 = 2420
+        t.update(mac, -60, r, 0)
+        self.assertEqual((t.get(mac).temp_c100, t.get(mac).suspect), (2420, False))
 
 
 if __name__ == "__main__":

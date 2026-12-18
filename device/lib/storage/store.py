@@ -1,6 +1,8 @@
 # store.py — Registros de 5 min en flash: un archivo por día UTC.
 #
-#   /data/AAAAMMDD.bin   cabecera de 8 B + registros de storage.record
+#   /data/AAAAMM/DD.bin  cabecera de 8 B + registros de storage.record
+#                        (una subcarpeta por mes: con 730 días, un solo
+#                        os.listdir de 730 nombres ocuparía ~23 KB de heap)
 #                        cabecera: b"CCR1", n_ble (1 B), n_rtd (1 B), tamaño (2 B LE)
 #   /data/cursor         epoch Unix del último registro ENVIADO (fase 5)
 #
@@ -36,8 +38,19 @@ def _size(path):
     return os.stat(path)[6]
 
 
+def _day(name):
+    """'AAAAMM/DD.bin' -> AAAAMMDD (int)."""
+    return int(name[:6] + name[7:9])
+
+
+def _name(day):
+    """AAAAMMDD (int) -> 'AAAAMM/DD.bin'."""
+    s = "%08d" % day
+    return s[:6] + "/" + s[6:] + ".bin"
+
+
 class Store:
-    def __init__(self, root, n_ble, n_rtd, days, min_free_kb=64):
+    def __init__(self, root, n_ble, n_rtd, days, min_free_kb=1024):
         self.root = root
         self.n_ble = n_ble
         self.n_rtd = n_rtd
@@ -57,13 +70,20 @@ class Store:
     def _path(self, name):
         return self.root + "/" + name
 
-    def files(self):
-        """Nombres de los archivos de días, del más viejo al más nuevo."""
-        out = []
-        for n in os.listdir(self.root):
-            if len(n) == 12 and n.endswith(".bin") and n[:8].isdigit():
-                out.append(n)
+    def months(self):
+        out = [m for m in os.listdir(self.root) if len(m) == 6 and m.isdigit()]
         out.sort()
+        return out
+
+    def files(self):
+        """Archivos de días ('AAAAMM/DD.bin'), del más viejo al más nuevo."""
+        out = []
+        for m in self.months():
+            days = [n for n in os.listdir(self._path(m))
+                    if len(n) == 6 and n.endswith(".bin") and n[:2].isdigit()]
+            days.sort()
+            for n in days:
+                out.append(m + "/" + n)
         return out
 
     def _count(self, name):
@@ -105,9 +125,11 @@ class Store:
         if ts <= self.last_ts:
             self.skipped += 1
             return False
-        name = "%08d.bin" % timeutil.yyyymmdd(ts)
+        name = _name(timeutil.yyyymmdd(ts))
         p = self._path(name)
         new = not _exists(p)
+        if new and not _exists(self._path(name[:6])):
+            os.mkdir(self._path(name[:6]))
         if not new and (self._count(name) < 0 or (_size(p) - HDR) % self.rec):
             # Cabecera distinta (cambió config.CHANNELS) o cola cortada: se aparta.
             os.rename(p, p + ".old")
@@ -127,16 +149,28 @@ class Store:
         limit = timeutil.yyyymmdd(now_ts - self.days * 86400)
         names = self.files()
         for name in names[:-1]:            # nunca el día en curso
-            if int(name[:8]) < limit:
-                os.remove(self._path(name))
-                self.pruned += 1
+            if _day(name) < limit:
+                self._remove(name)
         names = self.files()
         while len(names) > 1:
             free = self.free_bytes()
             if free is None or free >= self.min_free:
                 break
-            os.remove(self._path(names.pop(0)))
-            self.pruned += 1
+            self._remove(names.pop(0))
+
+    def _remove(self, name):
+        os.remove(self._path(name))
+        self.pruned += 1
+        d = self._path(name[:6])
+        try:
+            left = os.listdir(d)
+            if any(n.endswith(".bin") for n in left):
+                return                       # quedan días de ese mes
+            for n in left:                   # restos (.old) del mes que se va
+                os.remove(d + "/" + n)
+            os.rmdir(d)
+        except OSError:
+            pass
 
     # ------------------------------------------------------------ lectura
 
@@ -158,12 +192,12 @@ class Store:
         out = []
         day = timeutil.yyyymmdd(after_ts) if after_ts else 0
         for name in self.files():
-            if int(name[:8]) < day:
+            if _day(name) < day:
                 continue
             n = self._count(name)
             if n <= 0:
                 continue
-            i = self._first_after(name, n, after_ts) if int(name[:8]) == day else 0
+            i = self._first_after(name, n, after_ts) if _day(name) == day else 0
             if i < n:
                 out.append((name, i, n))
         return out
@@ -190,7 +224,7 @@ class Store:
         d0 = timeutil.yyyymmdd(frm)
         d1 = timeutil.yyyymmdd(to)
         for name in self.files():
-            day = int(name[:8])
+            day = _day(name)
             if day < d0 or day > d1:
                 continue
             n = self._count(name)
@@ -218,7 +252,7 @@ class Store:
             total += c if c > 0 else 0
         r = self.last()
         return {"days": len(names), "records": total, "record_bytes": self.rec,
-                "first_day": int(names[0][:8]) if names else None,
+                "first_day": _day(names[0]) if names else None,
                 "last_ts": record.ts_of(r) if r else None,
                 "written": self.written, "skipped": self.skipped, "pruned": self.pruned,
                 "free_kb": (self.free_bytes() or 0) // 1024}

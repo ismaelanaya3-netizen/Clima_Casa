@@ -32,8 +32,8 @@
 #       (config.HTTP_TIMEOUT_S) y el socket se cierra apenas termina la respuesta.
 #     · Se mide el ESP-IDF libre tras cada trozo: stats() → idf_min_resp (mínimo
 #       durante respuestas desde el arranque) e idf_min_last (última respuesta).
-#   MicroPython 1.22.1 no implementa SO_LINGER ni SO_SNDBUF en ESP32 (solo
-#   SO_REUSEADDR/SO_BROADCAST): el ritmo de envío es la única palanca.
+#   En ESP32 no hay SO_LINGER ni SO_SNDBUF; desde 1.23 sí TCP_NODELAY, que se
+#   activa en cada cliente (query.nodelay): el ritmo de envío es la otra palanca.
 # - Rutas: dict ruta → función(req) que devuelve (status, content_type, body,
 #   headers_extra). body puede ser str/bytes o un ITERABLE de str: entonces se
 #   envía por partes (lotes de ~256 B) sin Content-Length; el cierre de la
@@ -48,7 +48,7 @@ import os
 
 import config
 from system import health, log
-from web.query import Request, parse_query, unquote  # noqa: F401 (las usan api y pruebas)
+from web.query import Request, nodelay, parse_query, unquote  # noqa: F401 (api y pruebas)
 
 try:
     import esp32
@@ -310,6 +310,7 @@ async def _handle(reader, writer):
     gen = _gen
     active += 1
     mine = False
+    nodelay(writer)
     try:
         req = await asyncio.wait_for(_read_request(reader), config.HTTP_TIMEOUT_S)
         if req is None:

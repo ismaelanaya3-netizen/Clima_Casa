@@ -11,23 +11,25 @@
 # puede detener la app con Ctrl-C:
 #   TOKEN_SAFE → crea /safemode y reinicia (modo seguro)
 #   TOKEN_SYNC → reinicia en modo envío
+#   TOKEN_TLS  → prueba de TLS en vivo sin reiniciar (sync/tlstest.py)
 # Son cadenas de 17 bytes concretas: el ruido no las forma por azar. Empiezan
 # con "#" para que en el REPL (si la tarjeta ya está en modo seguro) sean un
 # comentario inofensivo.
 TOKEN_SAFE = b"#clima:safe:9d4e#"
 TOKEN_SYNC = b"#clima:sync:9d4e#"
+TOKEN_TLS = b"#clima:tlst:9d4e#"
 PER_TICK = 32          # bytes leídos cada 100 ms como mucho (el resto se pierde)
 
 
 class Matcher:
-    def __init__(self, tokens=((TOKEN_SAFE, "safe"), (TOKEN_SYNC, "sync"))):
+    def __init__(self, tokens=((TOKEN_SAFE, "safe"), (TOKEN_SYNC, "sync"), (TOKEN_TLS, "tls"))):
         self.tokens = tokens
         self.idx = [0] * len(tokens)
         self.rx = 0
         self.ctrl_c = 0
 
     def byte(self, b):
-        """Procesa un byte; devuelve "safe", "sync" o None."""
+        """Procesa un byte; devuelve "safe", "sync", "tls" o None."""
         self.rx += 1
         if b == 3:
             self.ctrl_c += 1
@@ -74,9 +76,15 @@ def stats():
 
 
 def act(what):
-    """Ejecuta una orden recibida por la UART (no retorna: reinicia)."""
+    """Ejecuta una orden recibida por la UART (safe/sync no retornan: reinician)."""
     from system import events, health
 
+    if what == "tls":
+        import asyncio
+
+        from sync import tlstest
+        asyncio.create_task(tlstest.run())
+        return
     events.add("uart_" + what, "orden de tools/deploy.py")
     if what == "safe":
         with open("/safemode", "w") as f:

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """deploy.py — Sube el firmware MicroPython de Clima Casa a la tarjeta por el REPL.
 
-Esta tarjeta NO tiene download mode: el REPL es la única vía para cambiar el
-código, y el watchdog de hardware (90 s) NO se detiene con soft reboot.
+El código se sube por el REPL (el firmware se flashea aparte con esptool: ver
+docs/TROUBLESHOOTING.md → Flasheo), y el watchdog de hardware (90 s) NO se
+detiene con soft reboot.
 Desde 0.5.6 la app desactiva Ctrl-C (ruido en RX0 sin USB): para detenerla se
 le envía por el serial una ORDEN de 17 bytes (TOKEN_SAFE, ver
 device/lib/system/console.py). Cada despliegue sigue esta secuencia:
@@ -13,7 +14,7 @@ device/lib/system/console.py). Cada despliegue sigue esta secuencia:
   2. espera el arranque en modo seguro (main.py no inicia la app ni el WDT) y
      llama a safemode.hold(): el modo seguro volvería solo al normal a los
      10 min; con hold() el plazo pasa a 30 min;
-  3. copia los archivos (lib/ y app.py precompilados a .mpy con mpy-cross 1.22,
+  3. copia los archivos (lib/ y app.py precompilados a .mpy con mpy-cross 1.29,
      www/ comprimido con gzip) y borra la variante .py/.mpy que sobre;
   4. borra /safemode y hace machine.reset(): arranca la app nueva.
 
@@ -29,6 +30,13 @@ Uso (desde la raíz del repo):
                                       (en modo seguro; al final arranca la app)
   python tools/deploy.py sync         reinicia en MODO ENVÍO ahora (sin BLE ni web)
                                       y abre el monitor serial para ver el resultado
+  python tools/deploy.py tlstest [--load http://192.168.1.5]
+                                      prueba de TLS en vivo SIN reiniciar (20 HTTPS
+                                      con WiFi+BLE+web); --load simula el dashboard
+                                      (ver tools/devtests.py)
+
+Tarjeta recién flasheada (sin main.py): la orden no tiene quién la reciba y el
+REPL responde ">>>": se usa el camino viejo (raw REPL) y el despliegue sigue.
 
 Puerto: --port COM7 (por defecto), o variable de entorno CLIMA_PORT
 (p. ej. /dev/ttyUSB0 en Linux).
@@ -36,7 +44,8 @@ Puerto: --port COM7 (por defecto), o variable de entorno CLIMA_PORT
 ⚠ Cierra Thonny (o cualquier monitor serial) antes: el puerto COM solo admite
 un programa a la vez.
 
-Requisitos: pip install -r tools/requirements.txt  (mpremote, mpy-cross==1.22.2)
+Requisitos: pip install -r tools/requirements.txt  (mpremote 1.29, mpy-cross 1.29)
+La tarjeta tiene MicroPython 1.29.0 (mpy v6.3): mpy-cross debe ser 1.29.
 """
 import argparse
 import gzip
@@ -123,6 +132,17 @@ def open_serial(port):
     except serial.SerialException as e:
         _thonny_hint()
         raise SystemExit("No se pudo abrir %s: %s" % (port, e))
+    close = s.close
+
+    def safe_close():     # como mpremote 1.29: RTS antes que DTR, luego cerrar
+        try:
+            s.rts = False
+            s.dtr = False
+        except Exception:  # noqa: BLE001
+            pass
+        close()
+
+    s.close = safe_close
     return s
 
 
@@ -205,52 +225,6 @@ def leave_safe(port):
     print("✓ la app arranca en ~3 s (ver: python tools/deploy.py logs)")
 
 
-# Se ejecuta EN la tarjeta (modo seguro, sin WDT ni radios): importa los
-# módulos de la app uno a uno y mide la memoria viva del montón de Python.
-MEMPROFILE = r"""
-import gc
-try:
-    import esp32
-except ImportError:
-    esp32 = None
-def big():
-    if esp32 is None:
-        return 0
-    return max(b for _t, _f, b, _m in esp32.idf_heap_info(esp32.HEAP_DATA))
-# Primero los módulos del sistema (congelados o en C): así su costo no se
-# atribuye al primer módulo de la app que los importa.
-BASE = ("micropython", "struct", "json", "machine", "asyncio", "network", "bluetooth",
-        "ntptime", "socket", "ssl")
-MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rtcstate",
-        "system.health", "system.bootinfo", "system.console", "system.events", "core.channels", "core.jump", "core.latest", "ble.bthome", "ble.sensors",
-        "storage.record", "storage.store", "core.aggregate", "core.settings", "core.history", "system.led", "system.wifi",
-        "system.ntp", "sync.trigger", "rtd.pt100", "rtd.max31865", "rtd.manager",
-        "web.jsonstream", "ble.capture", "ble.scanner", "web.query", "web.server", "web.watchdog", "web.api", "app", "sync.runner")
-gc.collect()
-base = gc.mem_alloc()
-print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))
-for m in MODS:
-    gc.collect()
-    a = gc.mem_alloc()
-    try:
-        __import__(m)
-        err = ""
-    except Exception as e:
-        err = " ERROR %r" % e
-    gc.collect()
-    b = gc.mem_alloc()
-    print("  %-16s +%6d B   vivo %6d B   bloque idf %6d%s" % (m, b - a, b, big(), err))
-print("MEMPROFILE total: %d B vivos tras importar todo (montón inicial de Python: 57344 B)" % b)
-"""
-
-
-def memprofile(port):
-    enter_safe(port)
-    print("→ midiendo importaciones en la tarjeta…")
-    mpremote(port, "exec", MEMPROFILE, check=False)
-    leave_safe(port)
-
-
 # ---------------------------------------------------------------- compilación
 
 def find_mpy_cross():
@@ -260,7 +234,7 @@ def find_mpy_cross():
         out = subprocess.run(cmd + ["--version"], capture_output=True, text=True).stdout
     except OSError:
         return None, ""
-    if "v6.2" not in out:
+    if "v6.3" not in out:
         return None, out.strip()
     return cmd, out.strip()
 
@@ -274,8 +248,9 @@ def build(use_mpy):
     if use_mpy:
         mpy_cmd, ver = find_mpy_cross()
         if mpy_cmd is None:
-            print("⚠ mpy-cross 1.22 (mpy v6.2) no encontrado%s; se suben .py."
-                  " Instala: pip install mpy-cross==1.22.2" % (" (hay: %s)" % ver if ver else ""))
+            print("⚠ mpy-cross 1.29 (mpy v6.3) no encontrado%s; se suben .py."
+                  " Instala: pip install mpy-cross==1.29.0.post2"
+                  % (" (hay: %s)" % ver if ver else ""))
     files = []
     for dirpath, dirnames, filenames in os.walk(DEVICE):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
@@ -357,10 +332,13 @@ def deploy(port, use_mpy):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("action", nargs="?", default="deploy",
-                    choices=("deploy", "safe", "run", "logs", "lasterror", "memprofile", "sync"))
+                    choices=("deploy", "safe", "run", "logs", "lasterror", "memprofile", "sync",
+                             "tlstest"))
     ap.add_argument("--port", default=os.environ.get("CLIMA_PORT", "COM7"),
                     help="puerto serial (por defecto COM7 o $CLIMA_PORT)")
     ap.add_argument("--no-mpy", action="store_true", help="subir .py sin compilar")
+    ap.add_argument("--load", metavar="URL", help="tlstest: carga tipo dashboard contra"
+                    " http://<ip> de la tarjeta durante la prueba")
     a = ap.parse_args()
 
     import importlib.util
@@ -373,9 +351,9 @@ def main():
                                                                          sys.executable))
     if a.action == "deploy" and not a.no_mpy and find_mpy_cross()[0] is None:
         raise SystemExit(
-            "Falta mpy-cross 1.22 en este Python (%s). Subir .py sin compilar gasta más RAM\n"
+            "Falta mpy-cross 1.29 en este Python (%s). Subir .py sin compilar gasta más RAM\n"
             "al importar (y en esta tarjeta la RAM es el límite). Instálalo:\n"
-            "  \"%s\" -m pip install mpy-cross==1.22.2\n"
+            "  \"%s\" -m pip install mpy-cross==1.29.0.post2\n"
             "o usa --no-mpy para subir .py a propósito." % (sys.executable, sys.executable))
     print("Puerto: %s  (⚠ cierra Thonny antes de continuar)" % a.port)
     if a.action == "deploy":
@@ -397,7 +375,15 @@ def main():
               " lo ignora; solo cuenta en /api/status → console.")
         subprocess.run([sys.executable, "-m", "mpremote", "connect", a.port, "resume", "repl"])
     elif a.action == "memprofile":
-        memprofile(a.port)
+        import devtests
+        devtests.memprofile(a.port, enter_safe, leave_safe, mpremote)
+    elif a.action == "tlstest":
+        import devtests
+        ok = devtests.tlstest(a.port, open_serial, a.load)
+        if not a.load:
+            print("    (para el peor caso: repetir con --load http://<ip> o con el dashboard"
+                  " abierto)")
+        sys.exit(0 if ok else 1)
     elif a.action == "lasterror":
         enter_safe(a.port)
         mpremote(a.port, "fs", "cat", ":lasterror.txt", check=False)

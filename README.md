@@ -7,9 +7,11 @@ dos PT100 (MAX31865). Agrega cada 5 minutos, guarda localmente, sincroniza a
 Google Sheets y avisa por Telegram. Dashboard web local y API JSON (también para
 el canal Roku "Clima TV").
 
-**Plataforma: MicroPython v1.22.1** (Generic ESP32). La tarjeta no se puede
-flashear por USB (ver [TROUBLESHOOTING](docs/TROUBLESHOOTING.md#flasheo-por-usb-no-es-posible-en-esta-tarjeta)),
-así que el código se sube por el REPL y **todo debe ser compatible con 1.22.1**.
+**Plataforma: MicroPython v1.29.0** (ESP32_GENERIC, flash de 16 MB con la tabla
+`4MiBplus`: VFS de 14 MB). El firmware se flashea con esptool siguiendo la receta de
+[TROUBLESHOOTING → Flasheo](docs/TROUBLESHOOTING.md#flasheo-de-micropython-esta-tarjeta)
+(GPIO2 a GND al reiniciar, 115200 baudios); el código se sube por el REPL con
+`tools/deploy.py`. Hasta 0.5.7 la tarjeta corrió MicroPython 1.22.1.
 El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 (tag `arduino-v0.2.0`).
 
@@ -22,6 +24,7 @@ El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 | M2 | PT100 / MAX31865: SPI hw modo 1 (con respaldo SoftSPI), one-shot asíncrono, doble lectura, fallas, IEC 60751, T/R/raw por serial; NTP con rotación de servidores | ✅ 46 pruebas (chip simulado) · ⏳ validar en tarjeta |
 | 3 | Agregador de 5 min, almacenamiento en flash (registro de 29 B, 100 días), precarga tras reinicio; **modo envío por reinicio** (esqueleto: prueba TLS a Google y Telegram); motivo del reinicio por RTC; recortes de RAM | ✅ 66 pruebas · ✅ validada en tarjeta (registros, modo envío 3/3 TLS verificado) |
 | 4 | `/api/history` por partes, `/api/channels`, `POST /api/config` (token) → `/config.json`; dashboard con «¿Ventilar ahora?», gráficas 24 h / 7 días (Chart.js) y configuración; receptor Apps Script y `tools/check_services.py` | ✅ 77 pruebas + MicroPython 1.22.1 (unix) · ⏳ validar en tarjeta |
+| 0.6 | MicroPython 1.29.0: `deploy.py` con mpy-cross/mpremote 1.29, almacenamiento `/data/AAAAMM/DD.bin` (2 años), TLS con `SSLContext`, `tlstest` en vivo, detector de saltos con coherencia/rango/referencia al arrancar, modo degradado con nivel y arranque | ✅ 121 pruebas + MicroPython 1.29 (unix, TLS local) · ⏳ validar en tarjeta |
 | 5 | Envíos reales (Apps Script y Telegram) dentro del modo envío; alertas con histéresis | ⏳ |
 | 6 | Documentación y robustez | ⏳ |
 
@@ -62,8 +65,9 @@ Requisitos en el PC: Python 3.9+ y
 pip install -r tools/requirements.txt
 ```
 
-`mpy-cross` **debe** ser 1.22.x (emite mpy v6.2, el formato que carga 1.22.1). Si
-no está, `deploy.py` sube los `.py` sin compilar (funciona, pero importar gasta más RAM).
+`mpy-cross` **debe** ser 1.29.x (`mpy-cross==1.29.0.post2`, emite mpy v6.3, el
+formato de 1.29.0) y `mpremote` 1.29.0. Si no está, `deploy.py` se niega (o, con
+`--no-mpy`, sube los `.py` sin compilar: funciona, pero importar gasta más RAM).
 
 Primera vez: copiar `device/secrets_example.py` a `device/secrets.py` y completar
 (el SSID va exacto, con el espacio final: `"IA-KJ "`).
@@ -95,7 +99,7 @@ Otros comandos:
 
 En ESP32 el watchdog de hardware **no se puede detener** y **sobrevive al soft
 reboot (Ctrl-D)**: solo un reset de hardware (`machine.reset()`, botón EN o corte
-de energía) lo apaga. Y sin download mode, el REPL es la única vía de acceso. Por eso:
+de energía) lo apaga. Por eso:
 
 - `main.py` espera 2 s (LED fijo) y **no arranca la app** (ni el WDT) si existe
   `/safemode`, si el botón **BOOT** está presionado o si `deploy.py` envió su orden
@@ -130,8 +134,8 @@ motivo del reinicio) se prueba en CPython:
 python3 -m unittest discover -s tests
 ```
 
-`deploy.py` también sirve de revisión de sintaxis: `mpy-cross` 1.22 rechaza lo que
-MicroPython 1.22 no entiende.
+`deploy.py` también sirve de revisión de sintaxis: `mpy-cross` 1.29 rechaza lo que
+MicroPython 1.29 no entiende.
 
 ## API
 
@@ -341,12 +345,14 @@ y volver a desplegar. Mientras tanto se puede poner `SYNC_TLS_VERIFY = False`
 - Registro de **29 B** (7 BLE + 2 PT100), little-endian: `uint32 ts` (inicio de la
   ventana, epoch Unix UTC); por canal BLE `int16 T` (centésimas de °C, −32768 = sin
   dato) y `uint8 H` (pasos de 0,5 %, 0xFF = sin dato); por PT100 `int16 T`.
-- Un archivo por día UTC: `/data/AAAAMMDD.bin`, con cabecera de 8 B (`CCR1`,
-  n_ble, n_rtd, tamaño del registro). 288 registros/día ≈ 8,2 KB/día; 100 días
-  ≈ 0,8 MB. Si cambia la cantidad de canales, el archivo del día se aparta como
-  `.old` y se empieza otro.
-- Retención `STORE_DAYS` (100) y, si el libre baja de `STORE_MIN_FREE_KB`, se
-  borran los días más viejos (nunca el día en curso).
+- Un archivo por día UTC en una carpeta por mes: `/data/AAAAMM/DD.bin` (desde
+  0.6.0; un solo `os.listdir` de 730 nombres ocuparía ~23 KB del montón de 56 KB),
+  con cabecera de 8 B (`CCR1`, n_ble, n_rtd, tamaño del registro). 288
+  registros/día ≈ 8,2 KB/día; 730 días ≈ 6 MB de los 14 MB del VFS. Si cambia la
+  cantidad de canales, el archivo del día se aparta como `.old` y se empieza otro.
+- Retención `STORE_DAYS` (730 = 2 años) y, si el libre baja de `STORE_MIN_FREE_KB`
+  (1024), se borran los días más viejos (nunca el día en curso); la carpeta del mes
+  se borra cuando queda vacía.
 - Cola de envío: `/data/cursor` = ts del último registro enviado; pendientes = todo
   lo posterior. Si un envío falla, nada se pierde.
 

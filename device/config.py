@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.5.7-mpy"
+FW_VERSION = "0.6.0-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -41,6 +41,10 @@ RTD_READ_EVERY_S = 30
 # Clave = tipo ("ble"/"rtd") o id de canal PT100 (gana el id). Ver core/jump.py.
 JUMP_C = {"ble": 3.0, "rtd": 3.0}
 JUMP_CONFIRM = 3
+JUMP_COHERENT_C = 0.5      # las lecturas que confirman un nivel nuevo: todas a ≤ esto
+                           # de la primera (y dentro de PLAUSIBLE_C, sin fallos entre medio)
+JUMP_REF_MAX_S = 30 * 60   # al arrancar, el último registro sirve de referencia si es
+                           # más nuevo que esto; si no, JUMP_CONFIRM lecturas coherentes
 RTD_MIN_VALID_C = -40.0
 RTD_MAX_VALID_C = 125.0
 
@@ -173,8 +177,9 @@ AGG_WINDOW_S = 300          # registro de 5 min, alineado al reloj UTC
 AGG_SAMPLE_S = 30           # una muestra de cada canal cada 30 s
 AGG_FRESH_S = 90            # valor más viejo que esto = sin dato en la muestra
 STORE_DIR = "/data"
-STORE_DAYS = 100            # retención (29 B × 288/día ≈ 8,2 KB/día → ~0,8 MB)
-STORE_MIN_FREE_KB = 64      # por debajo se borran los días más viejos
+STORE_DAYS = 730            # retención: 2 años (29 B × 288/día ≈ 8,2 KB/día → ~6 MB
+                            # de los 14 MB del VFS; /data/AAAAMM/DD.bin)
+STORE_MIN_FREE_KB = 1024    # por debajo se borran los días más viejos
 
 # ---------------------------------------------------------------------------
 # Envío por reinicio (modo envío: arranque aparte sin BLE ni web)

@@ -1,7 +1,8 @@
 # Solución de problemas — gateway Clima Casa
 
-> **Plataforma:** desde 2026-12-15 el firmware es **MicroPython v1.22.1**. El
-> firmware C++/Arduino queda en la rama `arduino-legacy`.
+> **Plataforma:** **MicroPython v1.29.0** ESP32_GENERIC (desde 0.6.0; de
+> 2026-12-15 a 0.5.7 fue v1.22.1). El firmware C++/Arduino queda en la rama
+> `arduino-legacy`. Receta de flasheo: ver «Flasheo de MicroPython».
 
 Primero, el diagnóstico rápido:
 
@@ -17,7 +18,7 @@ Primero, el diagnóstico rápido:
 
 ## Motivo del reinicio
 
-`machine.reset_cause()` de v1.22 da `hard` tanto para un `machine.reset()` planeado
+`machine.reset_cause()` de v1.22 (y de 1.29) da `hard` tanto para un `machine.reset()` planeado
 como para un cuelgue (Guru Meditation). Para distinguirlos se usa la **memoria RTC**
 (`system/rtcstate`), que sobrevive a `machine.reset()`, a un cuelgue y al WDT,
 pero **no** a un encendido ni al pulsador EN:
@@ -96,50 +97,83 @@ distingue el brownout en `machine.reset_cause()`: un reinicio con `hw` distinto 
 
 ---
 
-## Flasheo por USB: NO es posible en esta tarjeta
+## Flasheo de MicroPython (esta tarjeta)
 
-### Estado (diagnóstico cerrado el 2026-12-15)
+La tarjeta tiene **MicroPython 1.29.0 ESP32_GENERIC** desde 2026-12 (antes
+1.22.1). Se flashea por USB con esptool; el código del proyecto se sube después
+con `tools/deploy.py` (por el REPL).
 
-| Prueba | Resultado |
+### Datos de esta tarjeta
+
+| Dato | Valor |
 |---|---|
-| `esptool flash_id` en download mode, con stub | flash_id `00`, luego `FF`: la flash no responde |
-| Lo mismo sin stub (`--no-stub`) | Igual: `00` / `FF` |
-| eFuse `set_flash_voltage 3.3V` | **Ya quemado** (`XPD_SDIO_FORCE = True`). **No lo resolvió** |
-| Arranque normal (desde la flash) | Funciona perfecto: MicroPython v1.22.1 corre sin problemas |
+| Módulo | ESP32-WROOM-32D sin PSRAM, flash de **16 MB** |
+| Adaptador | CP2102 en **COM7**, con auto-reset por DTR/RTS |
+| Firmware | `ESP32_GENERIC-AAAAMMDD-v1.29.0.bin` de micropython.org/download/ESP32_GENERIC |
+| Tabla de particiones | la del genérico, **`4MiBplus`**: la última partición (VFS) crece hasta el final de la flash → VFS de **14336 KB** con 16 MB |
+| Velocidad | **115200** siempre: a 230400 o más se pierden bytes y esptool falla a mitad |
+| eFuse | `XPD_SDIO_FORCE` ya quemado (flash fija a 3,3 V; irreversible, correcto para el WROOM-32D) |
 
-**Conclusiones:**
+### Receta
 
-- La hipótesis de GPIO12/MTDI (flash a 1,8 V) **queda descartada**: con el eFuse
-  quemado, GPIO12 ya no influye en el voltaje de la flash y la falla sigue.
-- **No se puede flashear por USB**: ni otro firmware ni actualizar MicroPython.
-  La tarjeta queda con **MicroPython v1.22.1** (Generic ESP32) y todo el código del
-  proyecto debe ser compatible con esa versión.
-- El código se sube **por el REPL**, que no necesita download mode: `mpremote`,
-  Thonny o `tools/deploy.py`.
-- ⚠ **El eFuse es irreversible**: este ESP32 queda con la flash fija a 3,3 V. Es lo
-  correcto para el WROOM-32D, así que no tiene efectos negativos.
+**GPIO2 debe estar en GND durante el reinicio** a download mode. En esta tarjeta
+GPIO2 es el CS de la RTD1 y queda en alto por diseño (pull-up del MAX31865): con
+GPIO2 en alto el ROM no entra bien en download mode. Muy probablemente eso
+explica el diagnóstico del 2026-12-15 (flash_id `00`/`FF`, atribuido entonces al
+MAX3232 en GPIO9/10): con GPIO2 a GND el flasheo funciona.
 
-### Causa raíz: pendiente
+1. Cerrar Thonny y cualquier monitor serial (COM7 admite un solo programa).
+2. Respaldar lo que se quiera conservar: el borrado se lleva `/config.json`
+   (nombres, MAC, offsets, umbrales), `/data` (registros), `/events.txt` y
+   `/secrets.py`:
+   ```bash
+   python tools/deploy.py safe
+   ```
+   ```bash
+   python -m mpremote connect COM7 fs cp :config.json config_respaldo.json
+   ```
+3. Puentear **GPIO2 a GND** (cable dupont al pin del CS de la RTD1).
+4. Lanzar el comando de esptool. El auto-reset del CP2102 pone GPIO0 en bajo y
+   reinicia; **cuando aparezca `Stub flasher running` se puede soltar el
+   puente** (el resto del comando ya no depende de GPIO2):
+   ```bash
+   python -m esptool --chip esp32 --port COM7 --baud 115200 erase-flash
+   ```
+   Si esptool queda en `Connecting....`: revisar el puente y repetir; si el
+   auto-reset no actúa, mantener BOOT, pulsar EN y soltar BOOT.
+5. Repetir el puente para escribir el firmware (cada comando vuelve a reiniciar):
+   ```bash
+   python -m esptool --chip esp32 --port COM7 --baud 115200 write-flash 0x1000 ESP32_GENERIC-20260824-v1.29.0.bin
+   ```
+   (el nombre exacto del `.bin` es el de la descarga;   esptool 4.x usa `erase_flash` / `write_flash` con guion bajo; 5.x acepta
+   los dos.)
+6. Comprobar con mpremote: versión y tamaño del VFS (~14336 KB):
+   ```bash
+   python -m mpremote connect COM7 exec "import sys,os; print(sys.implementation); s=os.statvfs('/'); print(s[0]*s[2]//1024, 'KB')"
+   ```
+7. Desplegar el proyecto (la tarjeta vacía no tiene `main.py`: `deploy.py` lo
+   detecta por el `>>>` y usa el camino del raw REPL):
+   ```bash
+   python tools/deploy.py
+   ```
+   y volver a cargar la configuración en el dashboard (Configuración) o subir el
+   respaldo: `python tools/deploy.py safe`, luego
+   `python -m mpremote connect COM7 fs cp config_respaldo.json :config.json`,
+   luego `python tools/deploy.py run`.
 
-**Sospecha actual:** GPIO9/GPIO10 (SD2/SD3) están cableados al **MAX3232** (RS232
-TX/RX). En el WROOM-32D esos pines son líneas de la flash interna (HD/WP). En download
-mode el ROM accede a la flash de forma distinta al arranque normal. Si el MAX3232
-fuerza un nivel en HD o WP, la flash puede quedar en *hold* o ignorar los comandos,
-y se lee `00`/`FF`.
+### Volver a 1.29.0 genérico si algo falla
 
-Pruebas pendientes (cuando se quiera recuperar el flasheo por USB):
-
-1. Con la tarjeta en download mode (BOOT + EN), medir GPIO9 y GPIO10: deberían
-   estar en alto.
-2. Aislar el MAX3232: levantar su alimentación o cortar la pista hacia SD2/SD3, y
-   repetir `esptool.py flash_id`.
-3. Si se confirma, la corrección es de hardware en la próxima revisión de la
-   tarjeta: **no conectar nada a GPIO6–11** en el WROOM-32D.
+Si un firmware propio (módulos congelados, otra tabla de particiones) o una
+actualización no arranca, o arranca en ciclo: repetir la receta completa
+(**erase-flash** y **write-flash 0x1000** con el `.bin` genérico 1.29.0, ambos con
+GPIO2 a GND y a 115200) y desplegar de nuevo. El borrado completo es necesario:
+sin él puede quedar una tabla de particiones o un VFS de otro firmware. Conservar
+una copia local del `.bin` genérico para no depender de la descarga.
 
 ### Cómo recuperar acceso si el programa se cuelga
 
-Sin download mode, el REPL es la **única** vía de acceso. El watchdog de ESP32 no
-se detiene con soft reboot (Ctrl-D): solo un reset de hardware lo apaga. Desde
+El REPL es la vía de acceso diaria (reflashear borra todo). El watchdog de ESP32
+no se detiene con soft reboot (Ctrl-D): solo un reset de hardware lo apaga. Desde
 0.5.6 Ctrl-C no detiene la app (ver «Caída sin USB» más abajo).
 
 1. `python tools/deploy.py safe` (envía la orden por el serial: la app crea
@@ -250,9 +284,12 @@ rtd: RTD2 Exterior sombra: 1.ª conversión descartada: raw=8539 T=30.98 °C
 | `out_of_range` con R≈430 Ω (`sonda abierta`) | Sonda abierta | Revisar el cable de la PT100 |
 | `out_of_range` con R≈0 Ω (`sonda en corto`) | Sonda en corto | Revisar el cable de la PT100 |
 | T estable pero ~2,5 °C de diferencia | Rref distinta de 430 Ω o jumpers en 2 hilos | Medir Rref, revisar jumpers ("3" y "2/3 wire" cerrado, "2 Wire" abierto) |
+| `jump` | Salto de más de `JUMP_C` respecto de la última aceptada (ver «Saltos») | Si se repite: cableado/conector |
+| `confirming` | Sin referencia (arranque sin registro reciente, o tras 3 fallos): espera 3 lecturas coherentes | Normal ~1 min tras arrancar; si no sale de ahí, la sonda da valores erráticos |
 
 Tras 3 errores seguidos el canal queda sin dato (`"t": null`); mientras tanto se
-conserva la última lectura buena. El bias solo se enciende durante cada medición
+conserva la última lectura buena. Al volver, pasa por `confirming` (3 lecturas
+coherentes) antes de dar dato otra vez. El bias solo se enciende durante cada medición
 (~75 ms) para evitar autocalentamiento.
 
 ---
@@ -348,12 +385,39 @@ dashboard cerrado. Llenado = plano después de ~20 min; fuga = sigue subiendo.
 | `sync_err` con `WiFi sin conexión` | El WiFi no conectó en `SYNC_WIFI_TIMEOUT_S` (15 s) |
 | Nunca corre cada hora | `SYNC_ENABLED = False` (por defecto), sin hora válida (no se guardan registros) o WiFi caído en el momento del registro de las :55 |
 
+### Prueba de TLS en vivo (`deploy.py tlstest`, desde 0.6.0)
+
+Decide si el envío puede hacerse **sin el reinicio horario** (commit C): con la
+app completa corriendo hace 20 conexiones HTTPS (`HEAD /` a `SYNC_TEST_HOSTS`)
+con `asyncio.open_connection(ssl=SSLContext)` y muestrea cada 20 ms el ESP-IDF
+libre y el bloque mayor durante cada handshake.
+
+```bash
+python tools/deploy.py tlstest --load http://192.168.1.5
+```
+
+`--load` hace que el PC actúe como un dashboard exigente mientras dura la prueba
+(`/api/latest` cada 2 s y el historial de 7 días completo cada 20 s): es el peor
+caso real. Abrir además el dashboard en el navegador también suma. Sin
+peticiones web durante la prueba el resultado lo advierte.
+
+| Resultado | Lectura |
+|---|---|
+| `PASA ✓` (20/20 OK y ESP-IDF libre mín ≥ 16 KB) | el envío en vivo es viable: commit C |
+| `errores {"ENOMEM": n}` | `OSError(12)`: falta memoria de ESP-IDF para el handshake → se queda el envío por reinicio |
+| 20/20 OK pero mínimo < 16 KB | funciona con poco margen: no se cambia sin recortar memoria (commit B) |
+| `timeout` / `OSError(113…)` | red o DNS, no memoria: repetir |
+| la tarjeta se reinicia | `deploy.py lasterror`: `reset.app` = `…@tlstest:<i>` dice en qué intento; `/tlstest.json` guarda hasta dónde llegó |
+
+Durante la prueba el envío horario queda en pausa. El resultado queda en
+`/api/status` → `tlstest` y en `/tlstest.json` (sobrevive a reinicios).
+
 ## Servidor web colgado / WDT con ambos núcleos en IDLE (0.5.2)
 
 Síntoma: la web deja de responder, ~13 min después el WDT reinicia
 (`reset hw=wdt app=wdt`, backtrace con CPU0/CPU1 en IDLE). Ambos núcleos ociosos
 significa que el hilo de MicroPython estaba bloqueado esperando a ESP-IDF/lwIP.
-En MicroPython 1.22.1 `drain()` no tiene timeout (un cliente que no confirma lo
+En MicroPython 1.22.1 (y 1.29) `drain()` no tiene timeout (un cliente que no confirma lo
 deja esperando para siempre) y `close()` bloquea hasta que lwIP puede encolar el
 FIN, cosa que no ocurre con ESP-IDF agotado (`idf_min_resp` 1760 B). No hay
 `SO_LINGER` ni `SO_SNDBUF` en esta versión.
@@ -368,11 +432,23 @@ de ~7,2 KB: hay que recortar memoria, no bajar el piso.
 
 Una lectura que difiere más de `JUMP_C` (3 °C) de la anterior aceptada se marca
 sospechosa: no se guarda, el log dice `salto X → Y °C … sospechoso, no se guarda
-(n/3)` con R y raw (PT100) y la tarjeta conserva el último valor. Tres lecturas
-seguidas en el nuevo nivel lo confirman (`nuevo nivel … confirmado`); tras 5 min sin
-lecturas válidas la referencia se reinicia. Saltos frecuentes en una PT100 →
-revisar cableado/conector (R fuera de lo esperado); en un BLE → sensor junto a una
-fuente de calor o corriente de aire.
+(n/3)` con R y raw (PT100) y la tarjeta conserva el último valor. Un nivel nuevo
+se confirma (`nuevo nivel … confirmado`) solo si (desde 0.6.0):
+
+- se repite **3 lecturas seguidas** y las tres están a **±`JUMP_COHERENT_C`
+  (0,5 °C)** de la primera: una sonda errática o a la deriva no se confirma;
+- está **dentro del rango plausible** del canal (`PLAUSIBLE_C` o el editado en el
+  dashboard); fuera, la lectura se rechaza y la cuenta vuelve a 0 (el log añade
+  `fuera del rango plausible`);
+- **no hubo fallos** entre medio (fault, fuera de rango, SPI): un fallo reinicia la
+  cuenta.
+
+**Al arrancar**, la referencia es el último registro guardado si tiene menos de
+`JUMP_REF_MAX_S` (30 min); sin él (o tras 5 min sin lecturas aceptadas, o tras
+3 fallos seguidos de una PT100) no hay referencia y se exigen 3 lecturas
+coherentes y plausibles antes del primer dato (`health` = `confirming`, ~1 min en
+las PT100). Saltos frecuentes en una PT100 → revisar cableado/conector (R fuera de
+lo esperado); en un BLE → sensor junto a una fuente de calor o corriente de aire.
 
 ## Caída sin USB: LED fijo, sin WiFi, el WDT no la recupera (hasta 0.5.5)
 
@@ -440,14 +516,15 @@ Desde 0.5.7, `boot.py` anota **lo primero**, antes de WiFi y BLE, una línea
 `boot_events` y `reset`; también en el serial: `[boot] …`):
 
 ```
-pwron/BROWNOUT(15) gpio0=1 prev=wifi n=4 LOOP dg=1
+#12 pwron/BROWNOUT(15) gpio0=1 prev=wifi n=4 LOOP dg=1
 ```
 
-= `machine.reset_cause()` / motivo estilo ESP-IDF (registro de hardware), nivel
-de GPIO0, etapa que alcanzó el arranque ANTERIOR, arranques no planeados en
-2 min.
+= número de arranque (desde 0.6.0: cuenta desde el último despliegue o corte
+real de energía; RTC `bc`), `machine.reset_cause()` / motivo estilo ESP-IDF
+(registro de hardware), nivel de GPIO0, etapa que alcanzó el arranque ANTERIOR,
+arranques no planeados en 2 min.
 
-⚠ `machine.reset_cause()` de MicroPython 1.22 da **`pwron` también para un
+⚠ `machine.reset_cause()` de MicroPython 1.22 **y 1.29** da **`pwron` también para un
 brownout** (caída de tensión). Por eso se lee el registro de hardware: `15` =
 `BROWNOUT`. Un multímetro no ve las caídas de microsegundos que provoca la
 calibración de la radio WiFi al encenderse (picos de ~400–500 mA): 3,34 V
@@ -470,6 +547,47 @@ Más de 3 arranques no planeados en 2 min → `boot_loop` y **modo degradado**
 
 Durante el ciclo solo se escribe la línea `boot` (y pasados 10 arranques, una
 de cada 10). Tras 2 min arriba el contador vuelve a 0.
+
+### Modo degradado: «no se reinició más» ≠ «se arregló» (desde 0.6.0)
+
+Que el ciclo se detenga con el modo degradado activo solo dice que **sin esa
+radio** la tarjeta aguanta; el disparador sigue ahí. Para no confundirlo:
+
+- Al **activarse o subir** el nivel se anota SIEMPRE (aunque el ciclo silencie lo
+  demás) un evento `degraded` en `/events.txt`:
+  `nivel 1 activado en el arranque #4 (4 arranques en 120 s): sin BLE, WiFi a potencia baja, sin modo envío`.
+- Tras **2 min arriba en modo degradado** se anota `degraded_ok`:
+  `2 min arriba EN modo degradado nivel 1 (…) desde el arranque #4; arranque actual #6`.
+  Esa línea significa «estable SIN la radio», no «arreglado».
+- `/api/status` → `reset`: `degraded` (nivel), `degraded_since_boot` (arranque en
+  que se activó el nivel actual), `degraded_levels` (`{"1": 4, "2": 9}`),
+  `degraded_ts` (epoch, `null` si aún no había hora), `degraded_new` (este
+  arranque lo activó), `degraded_text` (resumen) y `boot_no` (arranque actual).
+- Serial: `MODO DEGRADADO nivel 1 (…) desde el arranque #4; arranque actual #6`,
+  con `— ACTIVADO AHORA` en el arranque que lo activó.
+
+El modo degradado sigue hasta un despliegue (`deploy.py`/`run`, que borra la RTC)
+o un corte real de energía. Para probar si se arregló: quitar la causa
+sospechada, `deploy.py run` (vuelve a modo normal) y repetir la prueba con solo
+la fuente.
+
+### Hipótesis: el CP2102 sin alimentación pulsa EN
+
+Con el USB desconectado el CP2102 queda sin alimentar, pero se alimenta a medias
+por TX0 del ESP32 (diodos de protección de su RX). Sus salidas DTR/RTS quedan
+flotando y los transistores del auto-reset pueden dar pulsos cortos en EN o en
+GPIO0. `bootinfo` separa las causas:
+
+| Línea `boot` | Lectura |
+|---|---|
+| `POWERON(1)` con `prev=` presente y `#N` subiendo | pulso en EN (la RTC sobrevivió: no fue un corte real) → apoya la hipótesis |
+| `BROWNOUT(15)` | caída de tensión (fuente/condensadores), no el CP2102 |
+| `gpio0=0` | GPIO0 en bajo al arrancar: el transistor de DTR |
+| `POWERON(1)` con `prev=-` y `#1` | corte real de energía (la RTC se perdió) |
+
+Prueba de confirmación: desoldar o puentear la resistencia de base de los
+transistores del auto-reset (o quitar el puente a EN) y repetir con solo la
+fuente.
 
 Modo seguro con el botón: BOOT presionado **≥ 1 s seguido** al terminar la
 ventana de 2 s (un nivel bajo momentáneo ya no basta).

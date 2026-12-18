@@ -156,7 +156,8 @@ servidor y, si se repite sin servir nada, `machine.reset()` con `why=web_hung`.
 desde el arranque (la app los ignora; con el USB desconectado indican RX0
 flotando). `boot_events`: últimas 20 líneas de `/events.txt` (persistente):
 `{ts, up, kind, detail}` con `kind` = `safe`, `safe_timeout`, `kbd`, `uart_rx`,
-`uart_rx_boot`, `uart_safe`, `uart_sync` (ver TROUBLESHOOTING → Caída sin USB).
+`uart_rx_boot`, `uart_safe`, `uart_sync`, `boot`, `degraded`, `degraded_ok` (ver
+TROUBLESHOOTING → Caída sin USB y Ciclo de reinicios).
 `reset.app` puede ser además `kbd`, `main_err`, `safe_timeout`, `web_hung`,
 `brownout@<etapa>`.
 
@@ -167,13 +168,31 @@ flotando). `boot_events`: últimas 20 líneas de `/events.txt` (persistente):
 arranque anterior: `boot`, `rtd`, `wifi`, `ble`, `web`, `app`, `safe`, `sync`),
 `gpio0`, `boots` (arranques no planeados seguidos en 2 min), `boot_loop` y
 `degraded` (0, 1 = sin BLE y WiFi a `WIFI_TXPOWER_DEGRADED` dBm, 2 = sin radios).
+Desde 0.6.0 además: `boot_no` (número de arranque desde el último despliegue o
+corte real de energía), `degraded_since_boot` (arranque en que se activó el nivel
+actual), `degraded_levels` (`{"1": 4, "2": 9}`: arranque de cada nivel),
+`degraded_ts` (epoch Unix o `null`), `degraded_new` (lo activó este arranque) y
+`degraded_text` (resumen legible; `null` sin modo degradado). `boot_events` suma
+los `kind` `degraded` (nivel activado, siempre anotado) y `degraded_ok` (2 min
+arriba EN modo degradado: estable sin la radio, no arreglado).
+
+`/api/status` → `tlstest` (desde 0.6.0; `null` si nunca corrió): resultado de
+`tools/deploy.py tlstest` (también en `/tlstest.json`): `running`, `n`, `done`,
+`ok`, `errors` (`{"ENOMEM": 2, …}`), `idf_free_before`, `idf_free_min` e
+`idf_largest_min` (mínimos durante los handshakes), `gc_free_min`, `ms_avg`,
+`ms_max`, `http_served` (peticiones web atendidas durante la prueba), `try`
+(últimos 6 intentos: `[host, ms, idf_min, bloque_min, error]`), `pass` y
+`criterion`.
 
 `/api/latest` (campo nuevo, compatible v1): un canal lleva `"suspect": true` cuando
 la última lectura de temperatura fue un salto brusco rechazado (más de `JUMP_C`
 °C — 3 — respecto de la anterior). El valor mostrado es el último aceptado y el
 salto no se guarda en el historial; si `JUMP_CONFIRM` (3) lecturas seguidas
-coinciden con el nuevo nivel, se acepta. `/api/status` → `rtd[]` y `/api/sensors`
-añaden `jumps` (saltos rechazados desde el arranque).
+coinciden con el nuevo nivel, se acepta (desde 0.6.0: las tres a ±0,5 °C entre sí,
+dentro del rango plausible y sin fallos entre medio; al arrancar sin un registro
+de hace <30 min también se exigen 3 lecturas coherentes antes del primer dato:
+`rtd[].health` = `confirming`). `/api/status` → `rtd[]` y `/api/sensors` añaden
+`jumps` (saltos rechazados desde el arranque).
 
 `/api/status` → `ble_min`: capturas por minuto de los últimos `BLE_PERMIN_KEEP`
 (10) minutos (ver [TROUBLESHOOTING → BLE](TROUBLESHOOTING.md#ble)): `rows[]` con

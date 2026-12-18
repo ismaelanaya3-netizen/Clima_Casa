@@ -204,6 +204,14 @@ def _ble_min(scanner):
             "rows": rows}
 
 
+def _read_json(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def _status_items():
     """Pares (sección, valor) de /api/status, calculados uno a uno."""
     # Módulos con hardware: se importan aquí para que latest() sea probable en CPython.
@@ -246,6 +254,10 @@ def _status_items():
 
     yield "sync", {"enabled": config.SYNC_ENABLED, "dry_run": config.SYNC_DRY_RUN,
                    "verify": config.SYNC_TLS_VERIFY, "last": trigger.last}
+    import sys
+
+    t = sys.modules.get("sync.tlstest")    # no se carga solo para /api/status
+    yield "tlstest", t.last() if t else _read_json("/tlstest.json")
     from system import console, events
 
     yield "console", console.stats()

@@ -50,8 +50,9 @@ _UNEXPECTED = ("mem_low", "crash", "sync_crash", "hard?", "wdt", "kbd", "main_er
                "web_hung")
 
 
-# Tras un encendido solo siguen valiendo el contador de arranques y la etapa.
-_KEEP_PWRON = ("bt", "bn", "dg", "sg", "lu")
+# Tras un encendido solo siguen valiendo los contadores de arranques, la etapa y
+# el modo degradado (el ciclo con solo la fuente se ve como encendidos por EN).
+_KEEP_PWRON = ("bt", "bn", "dg", "sg", "lu", "bc", "d1", "d2", "dt")
 
 
 def begin():

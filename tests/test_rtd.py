@@ -125,11 +125,14 @@ class DriverTest(unittest.TestCase):
 
 
 class ManagerTest(unittest.TestCase):
-    def _ch(self, ohms=110.70):
+    def _ch(self, ohms=110.70, ref=True):
         chip = FakeChip(ohms)
         d = max31865.MAX31865(chip, chip)
         d.setup()
-        return chip, manager.RtdChannel("rtd_culata", "RTD1 Superficie culata", d, "hw")
+        ch = manager.RtdChannel("rtd_culata", "RTD1 Superficie culata", d, "hw")
+        if ref:                    # como app._seed con un registro de hace <30 min
+            ch.jump_ref = int(round(pt100.temperature(ohms, 100.0) * 100))
+        return chip, ch
 
     def test_reference_values(self):
         for ohms, t in ((110.70, 27.50), (111.21, 28.83)):
@@ -153,7 +156,11 @@ class ManagerTest(unittest.TestCase):
         self.assertEqual(ch.health, "no_response")
         self.assertEqual(ch.last_ms, 1000)
         chip.dead = False
+        # sin lectura válida ni referencia: 3 lecturas coherentes para volver
         run(manager.read_channel(ch, lambda: 4000))
+        self.assertEqual((ch.valid, ch.health), (False, "confirming"))
+        run(manager.read_channel(ch, lambda: 5000))
+        run(manager.read_channel(ch, lambda: 6000))
         self.assertTrue(ch.valid)
         self.assertEqual(ch.fails_in_row, 0)
 
@@ -169,6 +176,51 @@ class ManagerTest(unittest.TestCase):
         run(manager.read_channel(ch, lambda: 90000))     # 3.ª lectura seguida: nivel real
         self.assertEqual((ch.suspect, ch.health, ch.jumps), (False, "ok", 2))
         self.assertAlmostEqual(ch.temp_c100 / 100, 14.3, delta=0.1)
+
+    def _at(self, chip, t):
+        chip.raw = pt100.raw_for(pt100.resistance(t), 430.0)
+
+    def test_boot_without_reference_needs_coherent_readings(self):
+        chip, ch = self._ch(110.70, ref=False)
+        for k, t in enumerate((27.5, 27.6, 27.4)):
+            self.assertFalse(ch.valid)
+            self._at(chip, t)
+            run(manager.read_channel(ch, lambda: k * 30000))
+        self.assertTrue(ch.valid)
+        self.assertAlmostEqual(ch.temp_c100 / 100, 27.4, delta=0.05)
+
+    def test_incoherent_or_implausible_level_never_confirmed(self):
+        chip, ch = self._ch(110.70)              # referencia 27,5 °C
+        run(manager.read_channel(ch, lambda: 0))
+        for k, t in enumerate((40.0, 41.0, 39.9, 41.2, 40.0)):   # saltan ±1 °C
+            self._at(chip, t)
+            run(manager.read_channel(ch, lambda: (k + 1) * 30000))
+        self.assertTrue(ch.suspect)
+        self.assertAlmostEqual(ch.temp_c100 / 100, 27.5, delta=0.05)
+        ch.chan = type("C", (), {"t_min": 5, "t_max": 45})()
+        for k in range(4):                        # 60 °C estable pero fuera de 5..45
+            self._at(chip, 60.0)
+            run(manager.read_channel(ch, lambda: (k + 10) * 30000))
+        self.assertEqual((ch.suspect, ch.jump_n), (True, 0))
+        self.assertAlmostEqual(ch.temp_c100 / 100, 27.5, delta=0.05)
+
+    def test_fault_between_confirmations_restarts_count(self):
+        chip, ch = self._ch(110.70)
+        run(manager.read_channel(ch, lambda: 0))
+        self._at(chip, 15.0)
+        run(manager.read_channel(ch, lambda: 30000))
+        run(manager.read_channel(ch, lambda: 60000))
+        self.assertEqual(ch.jump_n, 2)
+        chip.dead = True
+        run(manager.read_channel(ch, lambda: 90000))
+        chip.dead = False
+        self.assertEqual(ch.jump_n, 0)
+        run(manager.read_channel(ch, lambda: 120000))
+        self.assertTrue(ch.suspect)              # vuelve a contar desde 1
+        run(manager.read_channel(ch, lambda: 150000))
+        run(manager.read_channel(ch, lambda: 180000))
+        self.assertFalse(ch.suspect)
+        self.assertAlmostEqual(ch.temp_c100 / 100, 15.0, delta=0.05)
 
     def test_warmup_discards_without_touching_state(self):
         chip, ch = self._ch(110.70)

@@ -56,6 +56,9 @@ class TestBootInfo(unittest.TestCase):
         for k in ("cause", "raw", "idf", "prev", "gpio0"):     # estado del módulo: no contagiar
             self.addCleanup(setattr, bootinfo, k, None)
         self.addCleanup(setattr, bootinfo, "degraded", 0)
+        self.addCleanup(setattr, bootinfo, "boot_no", 0)
+        self.addCleanup(setattr, bootinfo, "deg_new", False)
+        self.addCleanup(bootinfo.deg_boot.clear)
         events.add = lambda kind, detail="", **k: self._add(kind, detail, path=self.path, **k)
 
     def boot(self, now, raw=15, cause=1):
@@ -90,9 +93,20 @@ class TestBootInfo(unittest.TestCase):
             self.boot(1000 + 3 * i)
         self.assertEqual(bootinfo.degraded, 2)
         ev = events.recent(self.path)
-        self.assertEqual({e["kind"] for e in ev}, {"boot"})
-        self.assertEqual(len(ev), 10 + 3)            # 1..10 y luego cada 10 (20, 30)
-        self.assertIn("LOOP dg=2", ev[-1]["detail"])
+        self.assertEqual({e["kind"] for e in ev}, {"boot", "degraded"})
+        boots = [e for e in ev if e["kind"] == "boot"]
+        self.assertEqual(len(boots), 10 + 3)         # 1..10 y luego cada 10 (20, 30)
+        self.assertIn("LOOP dg=2", boots[-1]["detail"])
+        self.assertTrue(boots[-1]["detail"].startswith("#40 "), boots[-1])   # n=40
+        deg = [e["detail"] for e in ev if e["kind"] == "degraded"]
+        self.assertEqual(len(deg), 2)                # uno por nivel, aunque el ciclo silencie
+        self.assertTrue(deg[0].startswith("nivel 1 activado en el arranque #4 "), deg[0])
+        self.assertTrue(deg[1].startswith("nivel 2 activado en el arranque #9 "), deg[1])
+        st = bootinfo.as_dict()
+        self.assertEqual((st["boot_no"], st["degraded_since_boot"], st["degraded_levels"],
+                          st["degraded_new"]), (40, 9, {"1": 4, "2": 9}, False))
+        self.assertIn("desde el arranque #9", st["degraded_text"])
+        self.assertIn("arranque actual #40", st["degraded_text"])
 
     def test_window_and_planned_resets(self):
         for i in range(3):

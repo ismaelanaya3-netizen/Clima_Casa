@@ -31,7 +31,12 @@ def connected():
 
 
 def ip():
-    return _wlan.ifconfig()[0] if connected() else None
+    if not connected():
+        return None
+    try:
+        return _wlan.ipconfig("addr4")[0]     # MicroPython ≥1.24
+    except (AttributeError, ValueError, OSError, TypeError):
+        return _wlan.ifconfig()[0]
 
 
 def rssi():

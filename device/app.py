@@ -23,7 +23,7 @@ from rtd import manager as rtd
 from storage import record
 from storage.store import Store
 from sync import trigger
-from system import bootinfo, console, health, led, log, ntp, rtcstate, wifi
+from system import bootinfo, console, events, health, led, log, ntp, rtcstate, wifi
 from web import api, server
 from web import watchdog as web_watchdog
 
@@ -85,17 +85,23 @@ def _open_store(n_ble, n_rtd):
         return None
 
 
-def _seed(ble, table, store, n_rtd):
-    """Precarga la tabla BLE con el último registro (evita "sin datos" tras reiniciar)."""
+def _seed(ble, table, store, rtd_chs, samples):
+    """Precarga la tabla BLE con el último registro (evita "sin datos" tras
+    reiniciar) y da a cada PT100 su referencia para el detector de saltos."""
     now = timeutil.now_unix()
     rec = store.last() if store is not None and now else None
     if rec is None:
         return
     age = now - record.ts_of(rec) - config.AGG_WINDOW_S   # fin de la ventana
+    age = age if age > 0 else 0
+    if age <= getattr(config, "JUMP_REF_MAX_S", 1800) and samples:
+        t_rtd = record.unpack(rec, len(ble), len(rtd_chs))[3]
+        for i, c in enumerate(rtd_chs):
+            if t_rtd[i] is not None and c.rtd_index is not None and c.rtd_index < len(samples):
+                samples[c.rtd_index].jump_ref = t_rtd[i] - c.t_offset_c100
     if age > config.SENSOR_STALE_S:
         return
-    age = age if age > 0 else 0
-    n = aggregate.seed(ble, table, rec, n_rtd, clock.ms() - age * 1000)
+    n = aggregate.seed(ble, table, rec, len(rtd_chs), clock.ms() - age * 1000)
     if n:
         log.info("store", "%d sensores BLE precargados del último registro (hace %d s)", n, age)
 
@@ -161,13 +167,12 @@ async def main():
              health.hw, health.app)
     if health.unexpected():
         log.warn("sys", "el reinicio anterior fue ANÓMALO (%s): ver TROUBLESHOOTING", health.app)
-    log.info("sys", "arranque: %s/%s(%s), etapa anterior %s, %d arranque(s) seguidos%s",
-             bootinfo.cause, bootinfo.idf, bootinfo.raw, bootinfo.prev, bootinfo.boots,
-             " — MODO DEGRADADO %d" % bootinfo.degraded if bootinfo.degraded else "")
+    log.info("sys", "arranque #%d: %s/%s(%s), etapa anterior %s, %d arranque(s) seguidos",
+             bootinfo.boot_no, bootinfo.cause, bootinfo.idf, bootinfo.raw, bootinfo.prev,
+             bootinfo.boots)
     if bootinfo.degraded:
-        log.warn("sys", "ciclo de reinicios: %s (ver TROUBLESHOOTING → Ciclo de reinicios)",
-                 "sin BLE, WiFi a %s dBm, sin modo envío" % config.WIFI_TXPOWER_DEGRADED
-                 if bootinfo.degraded == 1 else "sin BLE ni WiFi")
+        log.warn("sys", "MODO DEGRADADO %s%s (ver TROUBLESHOOTING → Ciclo de reinicios)",
+                 bootinfo.degraded_text(), " — ACTIVADO AHORA" if bootinfo.deg_new else "")
         trigger.paused = True
     trigger.load_last()
     health.stage("arranque")
@@ -191,7 +196,9 @@ async def main():
         log.info("sys", "/config.json aplicado (nombres, MAC, offsets, umbrales)")
     table = SensorTable(config.BLE_MAX_SENSORS,
                         int(round(getattr(config, "JUMP_C", {}).get("ble", 0) * 100)),
-                        getattr(config, "JUMP_CONFIRM", 3))
+                        getattr(config, "JUMP_CONFIRM", 3),
+                        int(getattr(config, "JUMP_COHERENT_C", 0.5) * 100))
+    table.channels = channels          # rango plausible (t_min/t_max) por MAC
     try:
         bootinfo.stage("rtd")
         samples = rtd.start()
@@ -201,9 +208,12 @@ async def main():
         samples = None
         api.rtd_state = "error"
     ble, rtd_chs = aggregate.layout(channels)
+    for c in rtd_chs:                  # rango plausible de cada PT100 (detector de saltos)
+        if samples and c.rtd_index is not None and c.rtd_index < len(samples):
+            samples[c.rtd_index].chan = c
     store = _open_store(len(ble), len(rtd_chs))
     if store is not None:
-        _seed(ble, table, store, len(rtd_chs))
+        _seed(ble, table, store, rtd_chs, samples)
     api.setup(channels, table, samples, store, settings)
     settings = None
     unload("core.settings")            # ~4 KB: se vuelve a cargar solo al editar
@@ -260,6 +270,11 @@ async def main():
         if not stable and clock.uptime_s() >= bootinfo.LOOP_WINDOW_S:
             stable = True             # 2 min arriba: el contador de arranques vuelve a 0
             rtcstate.update(bn=None, bt=None)
+            events.QUIET = False
+            if bootinfo.degraded:     # «no se reinició más» ≠ «se arregló»
+                events.add("degraded_ok", "2 min arriba EN modo degradado %s"
+                           % bootinfo.degraded_text(), force=True)
+                log.warn("sys", "estable 2 min en modo degradado: %s", bootinfo.degraded_text())
         clock.update()
         health.feed()
         led.pattern = _led_pattern()

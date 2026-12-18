@@ -33,8 +33,8 @@ class TestStore(unittest.TestCase):
         for k in range(5):
             self.assertTrue(st.append(rec(T0 + k * 300, 2000 + k)))
         self.assertTrue(st.append(rec(T0 + DAY)))
-        self.assertEqual(st.files(), ["20251207.bin", "20251208.bin"])
-        self.assertEqual(os.path.getsize(os.path.join(self.root, "20251207.bin")),
+        self.assertEqual(st.files(), ["202512/07.bin", "202512/08.bin"])
+        self.assertEqual(os.path.getsize(os.path.join(self.root, "202512", "07.bin")),
                          HDR + 5 * st.rec)
         self.assertEqual(record.ts_of(st.last()), T0 + DAY)
         self.assertFalse(st.append(rec(T0 + 600)))    # no posterior al último
@@ -62,8 +62,8 @@ class TestStore(unittest.TestCase):
         st = self.store(days=3)
         for d in range(6):
             st.append(rec(T0 + d * DAY))
-        self.assertEqual(st.files(), ["20251209.bin", "20251210.bin", "20251211.bin",
-                                      "20251212.bin"])
+        self.assertEqual(st.files(), ["202512/09.bin", "202512/10.bin", "202512/11.bin",
+                                      "202512/12.bin"])
         self.assertEqual(st.pruned, 2)
 
     def test_header_change_moves_file_aside(self):
@@ -71,17 +71,40 @@ class TestStore(unittest.TestCase):
         st.append(rec(T0))
         other = Store(self.root, 3, 1, 100, 0)
         self.assertTrue(other.append(record.pack(T0 + 300, [1, 2, 3], [0, 0, 0], [4])))
-        self.assertTrue(os.path.exists(os.path.join(self.root, "20251207.bin.old")))
+        self.assertTrue(os.path.exists(os.path.join(self.root, "202512", "07.bin.old")))
         self.assertEqual(other.count_after(0), 1)
 
     def test_truncated_tail(self):
         st = self.store()
         st.append(rec(T0))
-        with open(os.path.join(self.root, "20251207.bin"), "ab") as f:
+        with open(os.path.join(self.root, "202512", "07.bin"), "ab") as f:
             f.write(b"\x01\x02")                      # corte a mitad de registro
         st2 = self.store()
         self.assertTrue(st2.append(rec(T0 + 300)))
         self.assertEqual(st2.count_after(0), 1)
+
+    def test_month_dirs_and_cross_month_retention(self):
+        st = self.store(days=40)
+        t = 1764460800                       # 2025-11-30
+        for d in range(45):                  # 30 nov .. 13 ene
+            st.append(rec(t + d * DAY))
+        self.assertEqual(sorted(os.listdir(self.root)), ["202512", "202601"])
+        self.assertEqual(st.files()[0], "202512/04.bin")
+        self.assertEqual(st.files()[-1], "202601/13.bin")
+        self.assertEqual(st.stats()["first_day"], 20251204)
+        got = [record.ts_of(r) for r in st.iter_range(t + 31 * DAY, t + 33 * DAY)]
+        self.assertEqual(got, [t + 31 * DAY, t + 32 * DAY, t + 33 * DAY])
+        self.assertEqual(st.count_after(t + 40 * DAY), 4)
+
+    def test_low_space_removes_oldest_and_empty_month(self):
+        st = self.store()
+        t = 1764460800
+        for d in range(3):
+            st.append(rec(t + d * DAY))
+        st.min_free = 1 << 62                # «sin espacio»
+        st.prune(t + 2 * DAY)
+        self.assertEqual(st.files(), ["202512/02.bin"])
+        self.assertEqual(os.listdir(self.root), ["202512"])
 
 
 if __name__ == "__main__":

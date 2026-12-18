@@ -1,3 +1,4 @@
 # Herramientas de PC para tools/deploy.py
-mpremote>=1.22
-mpy-cross==1.22.2   # DEBE coincidir con la tarjeta (MicroPython 1.22 → mpy v6.2)
+mpremote==1.29.0
+mpy-cross==1.29.0.post2   # DEBE coincidir con la tarjeta (MicroPython 1.29 → mpy v6.3)
+pyserial>=3.5

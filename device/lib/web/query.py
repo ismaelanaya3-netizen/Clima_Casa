@@ -33,3 +33,15 @@ def parse_query(q):
             k, _, v = part.partition("=")
             out[unquote(k)] = unquote(v)
     return out
+
+
+def nodelay(writer):
+    """TCP_NODELAY en el socket del cliente (MicroPython ≥1.23 en ESP32): cada
+    trozo de la respuesta sale sin esperar el ACK del anterior (Nagle)."""
+    try:
+        import socket
+
+        writer.s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        return True
+    except (AttributeError, OSError, ImportError):
+        return False

@@ -8,6 +8,7 @@
 #
 # Salto brusco (core/jump.py): una T que se aleja más de jump_c100 de la última
 # aceptada no reemplaza el valor; el sensor queda "suspect" hasta confirmar.
+from core.jump import c100_range
 from core.jump import check as jump_check
 
 
@@ -32,10 +33,12 @@ class SensorState:
 
 
 class SensorTable:
-    def __init__(self, capacity, jump_c100=0, jump_confirm=3):
+    def __init__(self, capacity, jump_c100=0, jump_confirm=3, jump_coh_c100=50):
         self.capacity = capacity
         self.jump_c100 = jump_c100
         self.jump_confirm = jump_confirm
+        self.jump_coh = jump_coh_c100
+        self.channels = None     # core.channels.Channels: rango plausible por MAC
         self._items = {}  # mac (bytes) → SensorState
 
     def __len__(self):
@@ -81,6 +84,7 @@ class SensorTable:
         """Aplica una lectura BTHome. True si fue un paquete nuevo."""
         s = self._slot(mac)
         s.rssi = rssi
+        seeded = s.seeded
         s.seeded = False
         s.last_rx_ms = now_ms
         s.adverts += 1
@@ -93,9 +97,12 @@ class SensorTable:
         s.packets += 1
 
         if reading.temp_c100 is not None:
-            acc, s.jump_cand, n = jump_check(s.temp_c100, s.last_value_ms, s.jump_cand, s.jump_n,
+            lo, hi = c100_range(self.channels.by_mac(mac) if self.channels else None)
+            # un valor precargado del último registro (<30 min) es referencia válida
+            ref_ms = now_ms if seeded else s.last_value_ms
+            acc, s.jump_cand, n = jump_check(s.temp_c100, ref_ms, s.jump_cand, s.jump_n,
                                              reading.temp_c100, now_ms, self.jump_c100,
-                                             self.jump_confirm)
+                                             self.jump_confirm, 300000, self.jump_coh, lo, hi)
             if acc:
                 s.temp_c100 = reading.temp_c100
                 s.jump_n = 0

@@ -18,6 +18,14 @@
 # WiFi (la tarjeta al menos se queda arriba y sigue guardando). dg se borra
 # con un despliegue (deploy.py run/deploy) o un corte de energía.
 #
+# Número de arranque (RTC bc=): cuenta todos los arranques (no los soft reset)
+# desde el último despliegue o corte real de energía; las líneas de /events.txt
+# y /api/status lo muestran como #N. Cuando el modo degradado SUBE de nivel se
+# anota un evento forzado "degraded" con el nivel, el arranque (#N) y la hora
+# (RTC d1= / d2= = arranque en que se activó cada nivel, dt= = epoch); app.py
+# anota "degraded_ok" tras 2 min arriba EN modo degradado. Así «no se reinició
+# más» no se confunde con «se arregló»: sin radios, el disparador sigue ahí.
+#
 # /events.txt: UNA línea "boot" por arranque; con el contador en ciclo, las
 # demás anotaciones se silencian (events.QUIET) y pasados LOOP_QUIET arranques
 # solo se escribe uno de cada 10: poca escritura en flash aunque el ciclo dure.
@@ -46,6 +54,10 @@ gpio0 = None
 boots = 0           # arranques no planeados en la ventana
 boot_loop = False
 degraded = 0        # 0 normal, 1 sin BLE/WiFi baja, 2 sin radios
+boot_no = 0         # número de arranque (RTC bc)
+deg_boot = {}       # nivel → arranque en que se activó (RTC d1/d2)
+deg_ts = None       # epoch Unix en que subió el nivel por última vez (RTC dt)
+deg_new = False     # este arranque activó (o subió) el modo degradado
 
 
 def _cause_name(c):
@@ -88,18 +100,34 @@ def stage(name):
     rtcstate.update(sg=name)
 
 
+def _int(st, k):
+    try:
+        return int(st.get(k) or 0)
+    except ValueError:
+        return 0
+
+
+def _load_deg(st):
+    global degraded, deg_ts, boot_no
+    degraded = _int(st, "dg")
+    boot_no = _int(st, "bc")
+    deg_ts = _int(st, "dt") or None
+    deg_boot.clear()
+    for lv in (1, 2):
+        if _int(st, "d%d" % lv):
+            deg_boot[lv] = _int(st, "d%d" % lv)
+
+
 def record(now=None):
     """boot.py, lo primero. Devuelve el detalle anotado (o None en soft reset)."""
-    global cause, raw, idf, prev, gpio0, boots, boot_loop, degraded
+    global cause, raw, idf, prev, gpio0, boots, boot_loop, degraded, boot_no, deg_ts, deg_new
     cause = _cause_name(machine.reset_cause())
     st = rtcstate.read()          # vacío tras un corte real (la RTC se pierde)
+    _load_deg(st)
     if cause == "soft":           # Ctrl-D / mpremote: no es un arranque; nada se cuenta
         idf, prev = "SOFT", st.get("sg")
-        try:
-            degraded = int(st.get("dg") or 0)
-        except ValueError:
-            degraded = 0
         return None
+    boot_no += 1
     raw = read_raw()
     why = st.get("why")
     planned = why is not None
@@ -118,25 +146,56 @@ def record(now=None):
         bt, bn = now, 0
     if why not in PLANNED_OK:
         bn += 1
-    try:
-        degraded = int(st.get("dg") or 0)
-    except ValueError:
-        degraded = 0
     boot_loop = bn > LOOP_N
+    old = degraded
     if boot_loop:
         degraded = max(degraded, 2 if bn > LOOP_N2 else 1)
-    rtcstate.update(sg="boot", bt=bt, bn=bn, dg=degraded or None)
+    deg_new = degraded > old
+    kw = {}
+    if deg_new:
+        for lv in range(old + 1, degraded + 1):
+            deg_boot[lv] = boot_no
+            kw["d%d" % lv] = boot_no
+        u = now + events._OFF     # epoch Unix; None si la tarjeta aún no tiene hora
+        deg_ts = u if u >= 1600000000 else None
+        kw["dt"] = deg_ts
+    rtcstate.update(sg="boot", bt=bt, bn=bn, dg=degraded or None, bc=boot_no, **kw)
     boots = bn
-    detail = "%s/%s(%s) gpio0=%s prev=%s n=%d%s%s" % (
-        cause, idf, raw, gpio0, prev or "-", bn, " LOOP" if boot_loop else "",
+    detail = "#%d %s/%s(%s) gpio0=%s prev=%s n=%d%s%s" % (
+        boot_no, cause, idf, raw, gpio0, prev or "-", bn, " LOOP" if boot_loop else "",
         " dg=%d" % degraded if degraded else "")
     events.QUIET = bn > 1         # en ciclo: solo esta línea por arranque
     if bn <= LOOP_QUIET or bn % 10 == 0:
         events.add("boot", detail, force=True)
+    if deg_new:                   # siempre, aunque el ciclo silencie lo demás
+        events.add("degraded", "nivel %d activado en el arranque #%d (%d arranques en "
+                   "%d s): %s" % (degraded, boot_no, bn, LOOP_WINDOW_S, LEVEL_TEXT[degraded]),
+                   force=True)
     print("[boot] %s" % detail)
     return detail
 
 
+LEVEL_TEXT = {1: "sin BLE, WiFi a potencia baja, sin modo envío",
+              2: "sin BLE ni WiFi"}
+
+
+def degraded_text():
+    """Resumen legible del modo degradado (None si no está activo)."""
+    if not degraded:
+        return None
+    since = deg_boot.get(degraded)
+    return "nivel %d (%s) desde el arranque #%s%s; arranque actual #%d" % (
+        degraded, LEVEL_TEXT.get(degraded, "?"), since if since else "?",
+        (", nivel 1 desde #%d" % deg_boot[1]) if degraded == 2 and 1 in deg_boot else "",
+        boot_no)
+
+
 def as_dict():
     return {"cause": cause, "idf": idf, "raw": raw, "prev_stage": prev, "gpio0": gpio0,
-            "boots": boots, "boot_loop": boot_loop, "degraded": degraded}
+            "boots": boots, "boot_loop": boot_loop, "degraded": degraded,
+            "boot_no": boot_no,
+            "degraded_since_boot": deg_boot.get(degraded) if degraded else None,
+            "degraded_levels": {str(k): v for k, v in deg_boot.items()} if degraded else None,
+            "degraded_ts": deg_ts if degraded else None,
+            "degraded_new": deg_new,
+            "degraded_text": degraded_text()}

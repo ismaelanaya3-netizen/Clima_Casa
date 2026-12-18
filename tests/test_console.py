@@ -26,6 +26,13 @@ class TestMatcher(unittest.TestCase):
     def test_tokens_match_deploy(self):
         self.assertEqual(console.TOKEN_SAFE, deploy.TOKEN_SAFE)
         self.assertEqual(console.TOKEN_SYNC, deploy.TOKEN_SYNC)
+        import devtests
+        self.assertEqual(console.TOKEN_TLS, devtests.TOKEN_TLS)
+        self.assertEqual({len(t) for t, _ in console.Matcher().tokens}, {17})
+
+    def test_tls_order(self):
+        m = console.Matcher()
+        self.assertEqual(feed(m, b"xx\r" + console.TOKEN_TLS + b"\r"), ["tls"])
 
     def test_ctrl_c_and_noise_do_nothing(self):
         m = console.Matcher()
