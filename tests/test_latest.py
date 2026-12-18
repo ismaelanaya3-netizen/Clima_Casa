@@ -74,6 +74,19 @@ class TestLatest(unittest.TestCase):
         self.assertFalse(d["channels"][0]["ok"])
         self.assertIsNotNone(d["channels"][0]["t"])
 
+    def test_confirming_without_reference(self):
+        m = parse_mac("A4:C1:38:00:00:01")
+        self.ch.set_mac("hab_bebe", m)
+        t = SensorTable(24, jump_c100=300, jump_confirm=3)
+        t.update(m, -60, th(1, 2700, 6000, 90), 1000)        # 1.ª lectura, almacenamiento vacío
+        b = build(self.ch, t, None, 2000)["channels"][0]
+        self.assertEqual((b["t"], b.get("confirming"), "suspect" in b), (None, True, False))
+        for pid in (2, 3):
+            t.update(m, -60, th(pid, 2700, 6000, 90), 1000 + pid * 1000)
+        b = build(self.ch, t, None, 5000)["channels"][0]
+        self.assertEqual((b["t"], "confirming" in b), (27.0, False))   # sin campos sobrantes
+        self.assertEqual(len(b), 8)
+
     def test_rtd_and_delta_ext(self):
         m = parse_mac("A4:C1:38:00:00:01")
         self.ch.set_mac("hab_bebe", m)

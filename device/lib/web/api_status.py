@@ -29,6 +29,7 @@ def _sensors(now_ms):
             "bat": s.battery,
             "voltage_mv": s.voltage_mv,
             "jumps": s.jumps,
+            "confirming": s.confirming,
         })
     return out
 

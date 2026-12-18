@@ -203,6 +203,11 @@ de hace <30 min también se exigen 3 lecturas coherentes antes del primer dato:
 `rtd[].health` = `confirming`). `/api/status` → `rtd[]` y `/api/sensors` añaden
 `jumps` (saltos rechazados desde el arranque).
 
+Desde 0.6.1, si el canal **nunca tuvo un valor aceptado** (almacenamiento vacío, sin
+precarga) esas lecturas no son saltos: no suman `jumps` ni marcan `suspect`;
+`/api/latest` lleva `"confirming": true` (campo nuevo, solo si es verdadero) y
+`/api/status` → `sensors[].confirming` / `rtd[].health` = `confirming`.
+
 `/api/status` → `ble_min`: capturas por minuto de los últimos `BLE_PERMIN_KEEP`
 (10) minutos (ver [TROUBLESHOOTING → BLE](TROUBLESHOOTING.md#ble)): `rows[]` con
 `t` (hora local), `all` (anuncios de cualquier dispositivo), `bthome`, `idf_min`

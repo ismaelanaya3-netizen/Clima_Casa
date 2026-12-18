@@ -113,10 +113,17 @@ class TestJumpBle(unittest.TestCase):
         for pid in (1, 2, 3):                          # 55 °C: fuera de 10..45
             t.update(mac, -60, rd(pid, 5500), pid * 10000)
         s = t.get(mac)
-        self.assertEqual((s.temp_c100, s.suspect, s.jump_n), (None, True, 0))
-        for pid in (4, 5, 6):                          # sin referencia: 3 coherentes
+        # sin referencia no hay salto: ni jumps ni suspect, solo «confirming»
+        self.assertEqual((s.temp_c100, s.suspect, s.confirming, s.jumps, s.jump_n),
+                         (None, False, True, 0, 0))
+        for pid in (4, 5):                             # sin referencia: 3 coherentes
             t.update(mac, -60, rd(pid, 2300 + pid), pid * 10000)
-        self.assertEqual((s.temp_c100, s.suspect), (2306, False))
+            self.assertEqual((s.temp_c100, s.suspect, s.confirming, s.jumps),
+                             (None, False, True, 0))
+        t.update(mac, -60, rd(6, 2306), 60000)
+        self.assertEqual((s.temp_c100, s.suspect, s.confirming, s.jumps), (2306, False, False, 0))
+        t.update(mac, -60, rd(7, 1500), 70000)         # con referencia: esto SÍ es un salto
+        self.assertEqual((s.temp_c100, s.suspect, s.confirming, s.jumps), (2306, True, False, 1))
 
     def test_seed_is_reference_even_if_old(self):
         from ble.bthome import Reading

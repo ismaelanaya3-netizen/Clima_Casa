@@ -8,6 +8,7 @@
 #
 # Salto brusco (core/jump.py): una T que se aleja más de jump_c100 de la última
 # aceptada no reemplaza el valor; el sensor queda "suspect" hasta confirmar.
+# Sin valor aceptado reciente (arranque sin registro) no hay salto: "confirming".
 from core.jump import c100_range
 from core.jump import check as jump_check
 
@@ -27,6 +28,7 @@ class SensorState:
         self.last_pid = None
         self.seeded = False      # valor precargado del último registro (sin RSSI)
         self.suspect = False     # la última T fue un salto brusco (no se usó)
+        self.confirming = False  # sin referencia: esperando lecturas coherentes
         self.jumps = 0           # temperaturas rechazadas por salto
         self.jump_cand = None
         self.jump_n = 0
@@ -106,11 +108,14 @@ class SensorTable:
             if acc:
                 s.temp_c100 = reading.temp_c100
                 s.jump_n = 0
-                s.suspect = False
-            else:
+                s.suspect = s.confirming = False
+            elif s.temp_c100 is not None:
                 s.jump_n = n
                 s.jumps += 1
-                s.suspect = True
+                s.suspect, s.confirming = True, False
+            else:                         # nunca hubo valor aceptado: no es un salto
+                s.jump_n = n
+                s.suspect, s.confirming = False, True
         if reading.hum_p100 is not None:
             s.hum_p100 = reading.hum_p100
         if reading.battery is not None:

@@ -447,7 +447,10 @@ se confirma (`nuevo nivel … confirmado`) solo si (desde 0.6.0):
 `JUMP_REF_MAX_S` (30 min); sin él (o tras 5 min sin lecturas aceptadas, o tras
 3 fallos seguidos de una PT100) no hay referencia y se exigen 3 lecturas
 coherentes y plausibles antes del primer dato (`health` = `confirming`, ~1 min en
-las PT100). Saltos frecuentes en una PT100 → revisar cableado/conector (R fuera de
+las PT100). Desde 0.6.1, si nunca hubo un valor aceptado (almacenamiento vacío) esas
+lecturas **no cuentan como saltos**: `jumps` queda en 0, sin `suspect`, y
+`/api/latest` marca `"confirming": true` (antes una placa recién borrada mostraba
+`jumps` 1–2 por sensor sin que hubiera salto real). Saltos frecuentes en una PT100 → revisar cableado/conector (R fuera de
 lo esperado); en un BLE → sensor junto a una fuente de calor o corriente de aire.
 
 ## Caída sin USB: LED fijo, sin WiFi, el WDT no la recupera (hasta 0.5.5)

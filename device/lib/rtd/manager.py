@@ -124,16 +124,18 @@ async def read_channel(ch, now_ms_fn=None, ref_ohms=None, r0=None):
                                       int(getattr(config, "JUMP_COHERENT_C", 0.5) * 100), lo, hi)
     if not acc:
         ch.jump_n = n
-        ch.jumps += 1
-        ch.suspect = True          # se conserva el último valor aceptado; no se guarda
-        if prev is None:
+        ref = prev is not None     # sin valor aceptado ni registro previo: no hay salto
+        if ref:                    # salto: se conserva el último valor aceptado
+            ch.jumps += 1
+        ch.suspect = ref           # sin referencia no es un salto: solo «confirming»
+        if not ref:
             log.info("rtd", "%s: %.2f °C sin referencia, esperando lecturas coherentes "
                      "(%d/%d)", ch.label, t, n, confirm)
         else:
             log.warn("rtd", "%s: salto %.2f → %.2f °C en una lectura (R=%.2f Ω, raw=%d): "
                      "sospechoso, no se guarda (%d/%d)%s", ch.label, prev / 100, t, ch.ohms,
                      raw, n, confirm, "" if n else " — fuera del rango plausible")
-        _set_health(ch, "jump" if prev is not None else "confirming")
+        _set_health(ch, "jump" if ref else "confirming")
         return
     if prev is not None and ch.jump_max and abs(c100 - prev) > ch.jump_max:
         log.warn("rtd", "%s: nuevo nivel %.2f °C confirmado tras el salto (era %.2f)",

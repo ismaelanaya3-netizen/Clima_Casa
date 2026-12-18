@@ -17,9 +17,17 @@
 # SIN REFERENCIA (al arrancar sin un registro guardado de hace <30 min, o tras
 # `reset_ms` sin lecturas aceptadas) la primera lectura no entra sola: se
 # exigen `confirm` lecturas coherentes y plausibles, igual que un nivel nuevo.
+# Si NUNCA hubo un valor aceptado (almacenamiento vacío, sin precarga) no es un
+# salto: el llamador no suma `jumps` ni marca `suspect`; el canal queda
+# «confirming». Una referencia vieja (> reset_ms) sí cuenta como salto.
 #
 # Es una función (no un objeto por sensor) para no gastar memoria: el estado
 # vive en el sensor (valor aceptado, su hora, candidato y cuenta).
+
+
+def has_ref(ok, ok_ms, now_ms, reset_ms=300000):
+    """¿Hay un valor aceptado reciente contra el cual medir un salto?"""
+    return ok is not None and now_ms - ok_ms <= reset_ms
 
 
 def check(ok, ok_ms, cand, n, v, now_ms, max_c100, confirm=3, reset_ms=300000,
@@ -29,7 +37,7 @@ def check(ok, ok_ms, cand, n, v, now_ms, max_c100, confirm=3, reset_ms=300000,
     ok None, o más viejo que reset_ms, = sin referencia."""
     if not max_c100:
         return True, None, 0
-    if ok is not None and now_ms - ok_ms <= reset_ms and abs(v - ok) <= max_c100:
+    if has_ref(ok, ok_ms, now_ms, reset_ms) and abs(v - ok) <= max_c100:
         return True, None, 0
     if (lo is not None and v < lo) or (hi is not None and v > hi):
         return False, None, 0          # no plausible: no cuenta para confirmar

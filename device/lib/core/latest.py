@@ -69,6 +69,9 @@ def _channel(c, table, rtd, now_ms, stale_s):
         and c.rtd_index < len(rtd) else None)
     if src is not None and getattr(src, "suspect", False):
         o["suspect"] = True     # campo agregado (v1 estable): solo aparece si es True
+    elif src is not None and (getattr(src, "confirming", False)
+                              or getattr(src, "health", None) == "confirming"):
+        o["confirming"] = True  # 0.6.1: sin referencia, esperando lecturas coherentes
     return o
 
 

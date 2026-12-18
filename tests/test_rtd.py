@@ -186,6 +186,9 @@ class ManagerTest(unittest.TestCase):
             self.assertFalse(ch.valid)
             self._at(chip, t)
             run(manager.read_channel(ch, lambda: k * 30000))
+            if k < 2:                     # sin referencia: no es un salto
+                self.assertEqual((ch.health, ch.suspect, ch.jumps), ("confirming", False, 0))
+        self.assertEqual((ch.health, ch.suspect, ch.jumps), ("ok", False, 0))
         self.assertTrue(ch.valid)
         self.assertAlmostEqual(ch.temp_c100 / 100, 27.4, delta=0.05)
 
