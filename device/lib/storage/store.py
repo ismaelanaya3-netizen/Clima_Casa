@@ -13,7 +13,13 @@
 # Escritura: cada registro se agrega con open("ab") + write + close (LittleFS
 # confirma el archivo al cerrar; un corte de energía pierde como mucho el
 # registro en curso). Retención: config.STORE_DAYS días; además se borran los
-# días más viejos si el espacio libre baja de config.STORE_MIN_FREE_KB.
+# días más viejos si el espacio libre baja del mínimo: el menor entre
+# config.STORE_MIN_FREE_KB y el 25 % del VFS (la 1.23 trae un VFS fijo de 2 MB;
+# con 1 MB libre de piso quedaría la mitad para datos).
+#
+# Espacio: un día son 288 registros de 29 B (~8,2 KB), pero LittleFS asigna
+# bloques de 4 KB → 3 bloques = 12 KB/día. 730 días ≈ 8,8 MB: no caben en el
+# VFS fijo de 2 MB de la 1.23; ahí manda el piso libre (~95–100 días).
 #
 # Sin hardware ni asyncio: lo usan el modo normal, el modo envío y las pruebas.
 import os
@@ -55,15 +61,18 @@ class Store:
         self.n_ble = n_ble
         self.n_rtd = n_rtd
         self.days = days
+        if not _exists(root):
+            os.mkdir(root)
+        self.vfs = self.vfs_bytes()
         self.min_free = min_free_kb * 1024
+        if self.vfs:                         # piso adaptado: ≤ 25 % del VFS
+            self.min_free = min(self.min_free, self.vfs // 4)
         self.rec = record.size(n_ble, n_rtd)
         self.header = MAGIC + bytes((n_ble, n_rtd)) + struct.pack("<H", self.rec)
         self.last_ts = None      # ts del último registro guardado (se carga al usarlo)
         self.written = 0
         self.skipped = 0
         self.pruned = 0
-        if not _exists(root):
-            os.mkdir(root)
 
     # ------------------------------------------------------------ archivos
 
@@ -98,6 +107,14 @@ class Store:
         with open(self._path(name), "rb") as f:
             f.seek(HDR + i * self.rec)
             return f.read(self.rec)
+
+    def vfs_bytes(self):
+        """Tamaño total del sistema de archivos (None si no se sabe)."""
+        try:
+            s = os.statvfs(self.root)
+            return s[0] * s[2]
+        except (OSError, AttributeError):
+            return None
 
     def free_bytes(self):
         try:
@@ -255,7 +272,8 @@ class Store:
                 "first_day": _day(names[0]) if names else None,
                 "last_ts": record.ts_of(r) if r else None,
                 "written": self.written, "skipped": self.skipped, "pruned": self.pruned,
-                "free_kb": (self.free_bytes() or 0) // 1024}
+                "free_kb": (self.free_bytes() or 0) // 1024,
+                "vfs_kb": (self.vfs or 0) // 1024, "min_free_kb": self.min_free // 1024}
 
     # ------------------------------------------------------------ cursor de envío
 

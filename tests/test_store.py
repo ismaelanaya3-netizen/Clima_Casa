@@ -107,5 +107,36 @@ class TestStore(unittest.TestCase):
         self.assertEqual(os.listdir(self.root), ["202512"])
 
 
+class TestMinFree(unittest.TestCase):
+    """Piso libre = min(STORE_MIN_FREE_KB, 25 % del VFS)."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self._sv = os.statvfs
+        self.addCleanup(setattr, os, "statvfs", self._sv)
+
+    def with_vfs(self, kb):
+        os.statvfs = lambda p: (4096, 4096, kb // 4, 0, 0, 0, 0, 0, 0, 255)
+
+    def test_small_vfs_caps_floor(self):
+        self.with_vfs(2048)                          # 1.23: VFS fijo de 2 MB
+        st = Store(self.root, 2, 1, 730, 1024)
+        self.assertEqual(st.min_free, 512 * 1024)
+        s = st.stats()
+        self.assertEqual((s["vfs_kb"], s["min_free_kb"]), (2048, 512))
+
+    def test_big_vfs_keeps_config(self):
+        self.with_vfs(14336)                         # VFS que llena 16 MB (≥ 1.26)
+        st = Store(self.root, 2, 1, 730, 1024)
+        self.assertEqual(st.min_free, 1024 * 1024)
+
+    def test_unknown_vfs_keeps_config(self):
+        del os.statvfs
+        self.addCleanup(setattr, os, "statvfs", self._sv)
+        st = Store(self.root, 2, 1, 730, 1024)
+        self.assertEqual(st.min_free, 1024 * 1024)
+        self.assertEqual(st.stats()["vfs_kb"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

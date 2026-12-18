@@ -180,9 +180,12 @@ AGG_WINDOW_S = 300          # registro de 5 min, alineado al reloj UTC
 AGG_SAMPLE_S = 30           # una muestra de cada canal cada 30 s
 AGG_FRESH_S = 90            # valor más viejo que esto = sin dato en la muestra
 STORE_DIR = "/data"
-STORE_DAYS = 730            # retención: 2 años (29 B × 288/día ≈ 8,2 KB/día → ~6 MB
-                            # de los 14 MB del VFS; /data/AAAAMM/DD.bin)
-STORE_MIN_FREE_KB = 1024    # por debajo se borran los días más viejos
+STORE_DAYS = 730            # retención: 2 años (29 B × 288/día ≈ 8,2 KB → 3 bloques de
+                            # LittleFS = 12 KB/día → ~8,8 MB; /data/AAAAMM/DD.bin).
+                            # Con el VFS fijo de 2 MB de la 1.23 caben ~95–100 días.
+STORE_MIN_FREE_KB = 1024    # por debajo se borran los días más viejos; el piso real es
+                            # el menor entre esto y el 25 % del VFS (/api/status →
+                            # storage.min_free_kb)
 
 # ---------------------------------------------------------------------------
 # Envío por reinicio (modo envío: arranque aparte sin BLE ni web)

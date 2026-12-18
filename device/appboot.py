@@ -83,8 +83,9 @@ def _open_store(n_ble, n_rtd):
     try:
         st = Store(config.STORE_DIR, n_ble, n_rtd, config.STORE_DAYS, config.STORE_MIN_FREE_KB)
         s = st.stats()
-        log.info("store", "%d días, %d registros, %d KB libres, pendientes de envío %d",
-                 s["days"], s["records"], s["free_kb"], st.count_after(st.cursor()))
+        log.info("store", "%d días, %d registros, %d KB libres de %d (piso %d), pendientes %d",
+                 s["days"], s["records"], s["free_kb"], s["vfs_kb"], s["min_free_kb"],
+                 st.count_after(st.cursor()))
         return st
     except Exception as e:  # noqa: BLE001 — sin flash la página en vivo sigue
         log.error("store", "no arrancó: %r", e)

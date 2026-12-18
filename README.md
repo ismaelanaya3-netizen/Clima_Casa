@@ -348,11 +348,15 @@ y volver a desplegar. Mientras tanto se puede poner `SYNC_TLS_VERIFY = False`
 - Un archivo por día UTC en una carpeta por mes: `/data/AAAAMM/DD.bin` (desde
   0.6.0; un solo `os.listdir` de 730 nombres ocuparía ~23 KB del montón de 56 KB),
   con cabecera de 8 B (`CCR1`, n_ble, n_rtd, tamaño del registro). 288
-  registros/día ≈ 8,2 KB/día; 730 días ≈ 6 MB de los 14 MB del VFS. Si cambia la
+  registros/día ≈ 8,2 KB, que LittleFS guarda en 3 bloques de 4 KB → **12 KB/día**;
+  730 días ≈ 8,8 MB (caben en los 14 MB del VFS de la 1.29; en la 1.23, con el VFS
+  fijo de 2 MB, caben ~95–100 días: ver TROUBLESHOOTING). Si cambia la
   cantidad de canales, el archivo del día se aparta como `.old` y se empieza otro.
-- Retención `STORE_DAYS` (730 = 2 años) y, si el libre baja de `STORE_MIN_FREE_KB`
-  (1024), se borran los días más viejos (nunca el día en curso); la carpeta del mes
-  se borra cuando queda vacía.
+- Retención `STORE_DAYS` (730 = 2 años) y, si el libre baja del piso, se borran los
+  días más viejos (nunca el día en curso); la carpeta del mes se borra cuando queda
+  vacía. El piso es el menor entre `STORE_MIN_FREE_KB` (1024) y el 25 % del VFS
+  (512 KB con el VFS de 2 MB de la 1.23); `/api/status` → `storage.vfs_kb` y
+  `storage.min_free_kb` (desde 0.6.1).
 - Cola de envío: `/data/cursor` = ts del último registro enviado; pendientes = todo
   lo posterior. Si un envío falla, nada se pierde.
 
