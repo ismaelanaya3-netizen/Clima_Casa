@@ -135,7 +135,8 @@ async def run(n=N):
             if err is None:
                 st["ok"] += 1
             else:
-                if err.startswith(("OSError(12,", "OSError(12)")):
+                # (sin startswith con tupla: no existe en MicroPython < 1.25)
+                if err.startswith("OSError(12,") or err.startswith("OSError(12)"):
                     k = "ENOMEM"             # sin memoria de ESP-IDF: el dato que decide
                 elif err.startswith("OSError("):
                     k = err[:16]             # con errno (p. ej. 113 sin ruta, 104 reset)
