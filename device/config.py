@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.6.1-mpy"
+FW_VERSION = "0.6.2-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -166,6 +166,12 @@ WDT_TIMEOUT_MS = 90000
 # Ciclo de reinicios (system/bootinfo.py): en modo degradado 1, BLE apagado y
 # WiFi con la potencia de TX limitada a esto (dBm; de fábrica ~20).
 WIFI_TXPOWER_DEGRADED = 8.5
+# Nivel 2 (sin WiFi): tras este tiempo estable se reintenta el WiFi UNA vez
+# (system/degraded.py). Si la placa se reinicia en el intento, sigue en nivel 2
+# y la espera se duplica hasta WIFI_RETRY_MAX_S; si aguanta WIFI_RETRY_OK_S → nivel 1.
+WIFI_RETRY_AFTER_S = 600
+WIFI_RETRY_MAX_S = 7200
+WIFI_RETRY_OK_S = 120
 MEM_CHECK_S = 10
 # Umbrales sobre el libre REAL del montón (/api/status → mem.gc_real_free_est =
 # gc.mem_free() menos el bloque de ESP-IDF que la 1.23 suma). Provisionales para

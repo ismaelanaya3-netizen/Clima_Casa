@@ -568,6 +568,36 @@ estables en el multímetro no descartan un brownout.
 | `TASK_WDT` | cualquiera | el WDT de 90 s cortó un bloqueo |
 | `POWERON` | `-` | encendido real o pin EN (la RTC se pierde) |
 
+#### Firma del brownout: `pwron` con registro 12 (desde 0.6.2)
+
+El detector de brownout de ESP-IDF tiene su propia interrupción: marca el
+motivo `BROWNOUT` y reinicia **por software** (`esp_restart`). El registro de
+hardware queda entonces en **12** (o 3/14), no en 15, y MicroPython 1.23 traduce
+`ESP_RST_BROWNOUT` a `pwron`. Un `PANIC` real sale como `hard`, y un encendido
+real como `pwron` con registro **1**. Por eso **`pwron` + 12 solo puede ser un
+brownout**:
+
+| Línea `boot` | Antes de 0.6.2 | Lectura correcta |
+|---|---|---|
+| `pwron/PANIC(12)` | se anotaba así | **brownout** (releer así los registros viejos) |
+| `pwron/BROWNOUT(12)` | desde 0.6.2 | brownout por la interrupción de ESP-IDF |
+| `pwron/BROWNOUT(15)` | igual | brownout detectado por el hardware |
+| `hard/PANIC(12)` | igual | cuelgue real (Guru Meditation) |
+
+Como un brownout conserva la RTC, desde 0.6.2 la línea guarda más contexto del
+arranque anterior: `prev=wifi.act@9s` (paso y segundos desde su arranque) y
+`risk=sync:tls:<host>` (paso riesgoso en curso), y `reset.app` pasa a ser p. ej.
+`brownout@sync:tls:<host>`. El WiFi marca dos pasos: `wifi.act` (`WLAN.active(True)`:
+calibración de RF, el pico de corriente mayor, antes de asociarse al router) y
+`wifi.tx` (fijar la potencia de TX). Un ciclo con `prev=wifi.act` **no** depende
+del router ni de la potencia de TX (se fija después): es la fuente.
+
+Qué revisar: condensador de 470–1000 µF de baja ESR + 100 nF entre 3V3 y GND
+junto al módulo, el regulador de 5 V (buck) y el de 3,3 V (≥ 1 A, temperatura),
+cables y conectores de los 12 V, y si se puede, osciloscopio en 3V3 al encender el
+WiFi (disparo por flanco de bajada ~3,0 V). Con el USB, un registrador serial
+abierto muestra `Brownout detector was triggered`.
+
 Más de 3 arranques no planeados en 2 min → `boot_loop` y **modo degradado**
 (sobrevive a reinicios; se borra con `deploy.py run`/despliegue o un corte):
 
@@ -602,6 +632,22 @@ o un corte real de energía. Para probar si se arregló: quitar la causa
 sospechada, `deploy.py run` (vuelve a modo normal) y repetir la prueba con solo
 la fuente.
 
+### Nivel 2: reintento del WiFi (desde 0.6.2)
+
+El nivel 2 ya no deja la placa sin WiFi para siempre. Tras `WIFI_RETRY_AFTER_S`
+(10 min) arriba en nivel 2, `system/degraded.py` enciende el WiFi **una vez**, a
+potencia baja (`WIFI_TXPOWER_DEGRADED`):
+
+- `/events.txt`: `wifi_retry` (`intento N tras 600 s en nivel 2`).
+- Si aguanta `WIFI_RETRY_OK_S` (2 min) con la radio encendida → **nivel 1**
+  (WiFi sí, BLE no) y `wifi_retry_ok` (`nivel 2 → 1 …, conectado 192.168.x.y`).
+- Si la placa se reinicia en el intento (etapa `wifi.retry.*`), el arranque
+  siguiente anota `wifi_retry_fail` (`intento N: BROWNOUT en wifi.retry.act@605s`)
+  y **sigue en nivel 2**; la espera se duplica en cada fallo (10, 20, 40 min…
+  hasta `WIFI_RETRY_MAX_S`, 2 h). El contador (`reset.wifi_retries` en
+  `/api/status`, RTC `wr`) se borra con un despliegue o al pasar a nivel 1.
+
+
 ### Hipótesis: el CP2102 sin alimentación pulsa EN
 
 Con el USB desconectado el CP2102 queda sin alimentar, pero se alimenta a medias
@@ -612,7 +658,7 @@ GPIO0. `bootinfo` separa las causas:
 | Línea `boot` | Lectura |
 |---|---|
 | `POWERON(1)` con `prev=` presente y `#N` subiendo | pulso en EN (la RTC sobrevivió: no fue un corte real) → apoya la hipótesis |
-| `BROWNOUT(15)` | caída de tensión (fuente/condensadores), no el CP2102 |
+| `BROWNOUT(15)` o `pwron/BROWNOUT(12)` (antes `pwron/PANIC(12)`) | caída de tensión (fuente/condensadores), no el CP2102 |
 | `gpio0=0` | GPIO0 en bajo al arrancar: el transistor de DTR |
 | `POWERON(1)` con `prev=-` y `#1` | corte real de energía (la RTC se perdió) |
 

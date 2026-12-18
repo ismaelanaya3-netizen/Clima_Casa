@@ -1,7 +1,11 @@
 # bootstate.py — Lo que system/bootinfo.py averiguó de ESTE arranque. Queda
 # cargado (~1 KB); bootinfo (~6 KB: registro, textos, /api/status) se carga
 # solo en boot.py, al armar /api/status y en los avisos, y se descarga después.
+import time
+
 from system import rtcstate
+
+_ms = getattr(time, "ticks_ms", lambda: 0)   # CPython (pruebas): 0
 
 LOOP_WINDOW_S = 120   # ventana del contador de arranques (y "estable" en app.py)
 
@@ -21,5 +25,6 @@ quiet = False       # en un ciclo de reinicios: system/events solo anota lo forz
 
 
 def stage(name):
-    """Etapa del arranque en curso (RTC); un reinicio la deja como 'prev'."""
-    rtcstate.update(sg=name)
+    """Etapa del arranque en curso (RTC sg=) y segundos desde el arranque (su=);
+    un reinicio las deja como 'prev' (/events.txt: prev=wifi.act@9s)."""
+    rtcstate.update(sg=name, su=_ms() // 1000)

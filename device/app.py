@@ -111,6 +111,29 @@ def _stable():
         log.warn("sys", "estable 2 min en modo degradado: %s", txt)
 
 
+def _retry_at():
+    """Uptime (s) del reintento del WiFi en nivel 2; None si no toca."""
+    if bootstate.degraded < 2:
+        return None
+    from system import degraded
+
+    s = degraded.retry_after_s()
+    unload("system.degraded")
+    return max(s, bootstate.LOOP_WINDOW_S)
+
+
+async def _wifi_retry():
+    from system import degraded
+
+    try:
+        await degraded.retry()
+    except Exception as e:  # noqa: BLE001 — sin WiFi la placa sigue midiendo
+        log.error("wifi", "reintento en nivel 2: %r", e)
+    finally:
+        unload("system.degraded")
+        gc.collect()
+
+
 async def main():
     clock.update()
     try:
@@ -131,11 +154,15 @@ async def main():
 
     bootstate.stage("app")
     stable = False
+    retry_at = _retry_at()
     last_status = clock.ms()
     while True:
         if not stable and clock.uptime_s() >= bootstate.LOOP_WINDOW_S:
             stable = True
             _stable()
+        if retry_at is not None and clock.uptime_s() >= retry_at:
+            retry_at = None
+            asyncio.create_task(_wifi_retry())
         clock.update()
         health.feed()
         led.pattern = _led_pattern()

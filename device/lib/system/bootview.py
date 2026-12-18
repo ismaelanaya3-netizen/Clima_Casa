@@ -28,4 +28,14 @@ def as_dict():
             "degraded_levels": {str(k): v for k, v in bs.deg_boot.items()} if dg else None,
             "degraded_ts": bs.deg_ts if dg else None,
             "degraded_new": bs.deg_new,
-            "degraded_text": degraded_text()}
+            "degraded_text": degraded_text(),
+            "wifi_retries": _wr()}
+
+
+def _wr():
+    from system import rtcstate
+
+    try:
+        return int(rtcstate.read().get("wr") or 0)
+    except ValueError:
+        return 0

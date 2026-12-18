@@ -69,6 +69,9 @@ class TestBootInfo(unittest.TestCase):
         n = bootinfo.idf_name
         self.assertEqual(n(15, "pwron", False), "BROWNOUT")
         self.assertEqual(n(1, "pwron", False), "POWERON")
+        # ISR del detector de brownout de ESP-IDF → esp_restart(): registro 12 (o 3/14)
+        for r in (3, 12, 14):
+            self.assertEqual(n(r, "pwron", False), "BROWNOUT")
         self.assertEqual(n(12, "hard", False), "PANIC")
         self.assertEqual(n(12, "hard", True), "SW")
         self.assertEqual(n(12, "wdt", False), "TASK_WDT")
@@ -107,6 +110,17 @@ class TestBootInfo(unittest.TestCase):
                           st["degraded_new"]), (40, 9, {"1": 4, "2": 9}, False))
         self.assertIn("desde el arranque #9", st["degraded_text"])
         self.assertIn("arranque actual #40", st["degraded_text"])
+
+    def test_context_and_wifi_retry_fail(self):
+        self.boot(1000, raw=1)
+        rtcstate.update(risk="sync:tls:api.example", sg="wifi.retry", su=605, wr=2, dg=2)
+        d = self.boot(1700, raw=12)
+        self.assertIn("pwron/BROWNOUT(12)", d)
+        self.assertIn("prev=wifi.retry@605s", d)
+        self.assertIn("risk=sync:tls:api.example", d)
+        ev = [e for e in events.recent(self.path) if e.get("kind") == "wifi_retry_fail"]
+        self.assertEqual(len(ev), 1)
+        self.assertIn("intento 2", ev[0]["detail"])
 
     def test_window_and_planned_resets(self):
         for i in range(3):

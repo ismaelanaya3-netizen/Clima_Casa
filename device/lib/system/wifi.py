@@ -58,21 +58,26 @@ def _status_text():
     return "%s (%s)" % (_STATUS.get(s, "?"), s)
 
 
-def init(txpower=None):
+def init(txpower=None, stage=None):
     """Enciende la radio (síncrono) para que mem.stage("wifi") mida su costo.
 
     txpower: potencia máxima de transmisión en dBm (modo degradado ante un ciclo
-    de reinicios; menos corriente en los picos de TX). None = la de fábrica."""
+    de reinicios; menos corriente en los picos de TX). None = la de fábrica.
+    stage: bootstate.stage, para que un reinicio aquí diga en qué paso fue
+    (wifi.act = active(True): calibración de RF, el pico de corriente mayor)."""
     global _wlan
     if _wlan is not None:
         return
+    stage = stage or (lambda name: None)
     try:
         network.hostname(config.HOSTNAME)
     except Exception:  # noqa: BLE001 — no todas las versiones lo exponen
         pass
     _wlan = network.WLAN(network.STA_IF)
+    stage("wifi.act")
     _wlan.active(True)
     if txpower is not None:
+        stage("wifi.tx")
         try:
             _wlan.config(txpower=txpower)
             log.warn("wifi", "potencia de TX limitada a %s dBm", txpower)

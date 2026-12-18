@@ -1,12 +1,16 @@
 # bootinfo.py — Motivo de CADA arranque, anotado lo primero (boot.py, antes de
 # WiFi y BLE), contador de arranques y modo degradado ante un ciclo.
 #
-# machine.reset_cause() de MicroPython 1.22 junta causas distintas: un BROWNOUT
-# (caída de tensión) sale como PWRON_RESET y un pánico como HARD_RESET. Por eso
-# se lee además el registro de hardware RTC_CNTL_RESET_STATE_REG (bits 0-5 =
-# causa de la CPU PRO), que sí distingue el brownout (15). El "hint" con que
-# ESP-IDF separa SW / PANIC / TASK_WDT ya está borrado cuando corre Python: se
-# deduce de reset_cause() y de la marca why= de los reinicios planeados.
+# machine.reset_cause() de MicroPython (1.22–1.29) junta causas distintas:
+# esp_reset_reason() POWERON y BROWNOUT salen como PWRON_RESET; SW y PANIC como
+# HARD_RESET. Por eso se lee además el registro de hardware
+# RTC_CNTL_RESET_STATE_REG (bits 0-5 = causa de la CPU PRO).
+#
+# ⚠ BROWNOUT en ESP32 casi nunca es el registro 15: el detector de ESP-IDF atiende
+# la caída en una interrupción, deja la pista BROWNOUT y reinicia POR SOFTWARE →
+# registro 12 (SW_CPU). Así, «pwron» con registro 3/12/14 SOLO puede ser
+# BROWNOUT (un encendido real deja registro 1). Hasta 0.6.1 eso se anotaba como
+# PANIC. Un pánico real sale «hard» con registro 12 y sin why= planeado.
 #
 # Etapa (RTC sg=): boot → rtd → wifi → ble → web → app (app.py la avanza ANTES
 # de cada paso; main.py pone safe / sync). Tras un reinicio, la que quedó
@@ -83,6 +87,8 @@ def idf_name(r, c, planned):
     if r in (4, 9, 11, 13, 16):
         return "WDT"
     if r in (3, 12, 14):          # reinicio por software: esp_restart()
+        if c == "pwron":
+            return "BROWNOUT"     # ISR del detector de ESP-IDF (ver arriba)
         if c == "wdt":
             return "TASK_WDT"     # (o INT_WDT: MicroPython los junta)
         return "SW" if planned else "PANIC"
@@ -146,14 +152,22 @@ def record(now=None):
         u = now + events._OFF     # epoch Unix; None si la tarjeta aún no tiene hora
         bs.deg_ts = u if u >= 1600000000 else None
         kw["dt"] = bs.deg_ts
-    rtcstate.update(sg="boot", bt=bt, bn=bn, dg=dg or None, bc=bs.boot_no, **kw)
+    rtcstate.update(sg="boot", su=None, bt=bt, bn=bn, dg=dg or None, bc=bs.boot_no, **kw)
     bs.boots = bn
-    detail = "#%d %s/%s(%s) gpio0=%s prev=%s n=%d%s%s" % (
-        bs.boot_no, cause, idf, raw, bs.gpio0, prev or "-", bn,
+    # Contexto del arranque anterior: etapa@segundos desde su arranque (su=) y el
+    # paso riesgoso en curso (risk=: sync:tls:<host>, ble_init…).
+    at = st.get("su")
+    risk = st.get("risk")
+    detail = "#%d %s/%s(%s) gpio0=%s prev=%s%s%s n=%d%s%s" % (
+        bs.boot_no, cause, idf, raw, bs.gpio0, prev or "-", "@%ss" % at if at else "",
+        " risk=%s" % risk if risk else "", bn,
         " LOOP" if bs.boot_loop else "", " dg=%d" % dg if dg else "")
     bs.quiet = bn > 1             # en ciclo: solo esta línea por arranque
     if bn <= LOOP_QUIET or bn % 10 == 0:
         events.add("boot", detail, force=True)
+    if prev and prev.startswith("wifi.retry") and why is None:   # el reintento de WiFi en nivel 2 cayó
+        events.add("wifi_retry_fail", "intento %s: %s en %s; sigue el nivel 2 sin WiFi" % (
+            st.get("wr", "?"), idf, prev + ("@%ss" % at if at else "")), force=True)
     if bs.deg_new:                # siempre, aunque el ciclo silencie lo demás
         events.add("degraded", "nivel %d activado en el arranque #%d (%d arranques en "
                    "%d s): %s" % (dg, bs.boot_no, bn, LOOP_WINDOW_S, LEVEL_TEXT[dg]),

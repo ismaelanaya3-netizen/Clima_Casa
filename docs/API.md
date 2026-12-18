@@ -165,7 +165,8 @@ vacío mientras `BLE_PERMIN_KEEP` = 0 (por defecto desde 0.6.1).
 desde el arranque (la app los ignora; con el USB desconectado indican RX0
 flotando). `boot_events`: últimas 20 líneas de `/events.txt` (persistente):
 `{ts, up, kind, detail}` con `kind` = `safe`, `safe_timeout`, `kbd`, `uart_rx`,
-`uart_rx_boot`, `uart_safe`, `uart_sync`, `boot`, `degraded`, `degraded_ok` (ver
+`uart_rx_boot`, `uart_safe`, `uart_sync`, `boot`, `degraded`, `degraded_ok`,
+`wifi_retry`, `wifi_retry_ok`, `wifi_retry_fail` (desde 0.6.2; ver
 TROUBLESHOOTING → Caída sin USB y Ciclo de reinicios).
 `reset.app` puede ser además `kbd`, `main_err`, `safe_timeout`, `web_hung`,
 `brownout@<etapa>`.
@@ -184,6 +185,10 @@ actual), `degraded_levels` (`{"1": 4, "2": 9}`: arranque de cada nivel),
 `degraded_text` (resumen legible; `null` sin modo degradado). `boot_events` suma
 los `kind` `degraded` (nivel activado, siempre anotado) y `degraded_ok` (2 min
 arriba EN modo degradado: estable sin la radio, no arreglado).
+Desde 0.6.2: `wifi_retries` (reintentos del WiFi fallidos en nivel 2), y
+`prev_stage` puede ser además `wifi.act`, `wifi.tx`, `wifi.retry`,
+`wifi.retry.act`, `wifi.retry.tx` o `wifi.retry.conn`. `idf` = `BROWNOUT` también
+con `raw` 3/12/14 cuando `cause` es `pwron` (antes se mostraba `PANIC`).
 
 `/api/status` → `tlstest` (desde 0.6.0; `null` si nunca corrió): resultado de
 `tools/deploy.py tlstest` (también en `/tlstest.json`): `running`, `n`, `done`,

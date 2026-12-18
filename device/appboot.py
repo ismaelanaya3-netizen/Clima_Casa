@@ -158,7 +158,7 @@ def _wifi():
     elif secrets is None or not getattr(secrets, "WIFI_SSID", ""):
         log.error("wifi", "falta secrets.py con WIFI_SSID/WIFI_PASS (ver secrets_example.py)")
     else:
-        wifi.init(config.WIFI_TXPOWER_DEGRADED if bs.degraded else None)
+        wifi.init(config.WIFI_TXPOWER_DEGRADED if bs.degraded else None, bs.stage)
         asyncio.create_task(wifi.task(secrets.WIFI_SSID, secrets.WIFI_PASS))
         asyncio.create_task(ntp.task())
     health.stage("wifi")
