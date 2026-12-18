@@ -190,6 +190,11 @@ Desde 0.6.2: `wifi_retries` (reintentos del WiFi fallidos en nivel 2), y
 `wifi.retry.act`, `wifi.retry.tx` o `wifi.retry.conn`. `idf` = `BROWNOUT` también
 con `raw` 3/12/14 cuando `cause` es `pwron` (antes se mostraba `PANIC`).
 
+`/api/status` → `firmware` (desde 0.7.0): `frozen` (`true` con el firmware propio),
+y entonces `version`, `commit`, `dirty` y `date` del código congelado; siempre
+`micropython` (`"1.23.0"`) y `override` (`true` si `/lib/.override` hace que `/lib`
+tape lo congelado: hotfix activo). Ver [FIRMWARE.md](FIRMWARE.md).
+
 `/api/status` → `tlstest` (desde 0.6.0; `null` si nunca corrió): resultado de
 `tools/deploy.py tlstest` (también en `/tlstest.json`): `running`, `n`, `done`,
 `ok`, `errors` (`{"ENOMEM": 2, …}`), `idf_free_before`, `idf_free_min` e

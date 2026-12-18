@@ -36,6 +36,15 @@ Uso (desde la raíz del repo):
                                       prueba de TLS en vivo SIN reiniciar (20 HTTPS
                                       con WiFi+BLE+web); --load simula el dashboard
                                       (ver tools/devtests.py)
+  python tools/deploy.py firmware [--erase] [--bin X]
+                                      flashea el firmware propio (115200; antes
+                                      revisa la imagen contra la partición)
+  python tools/deploy.py backup       copia /config.json, /data… a backup/
+  python tools/deploy.py --hotfix     con firmware propio: sube también lib/ y
+                                      app (y /lib/.override: /lib tapa lo congelado)
+
+Firmware propio (0.7.0, ver docs/FIRMWARE.md): lib/, app y appboot van congelados;
+deploy.py lo detecta (clima_build), no los sube y borra sus copias del VFS.
 
 Tarjeta recién flasheada (sin main.py): la orden no tiene quién la reciba y el
 REPL responde ">>>": se usa el camino viejo (raw REPL) y el despliegue sigue.
@@ -55,9 +64,9 @@ import subprocess
 import sys
 import time
 
-from deploy_build import (BOARD_MPY, DEVICE, MKDIRS, OBSOLETE, PIP_MPY_CROSS, PRESERVE,
-                          build, counterpart, find_mpy_cross, remote_dirs, same_minor,
-                          version_of)
+import firmware
+from deploy_build import (DEVICE, MKDIRS, OBSOLETE, PIP_MPY_CROSS, PRESERVE, build,
+                          check_versions, counterpart, find_mpy_cross, remote_dirs)
 
 # Antes de reiniciar se anota el motivo en la memoria RTC (system/rtcstate):
 # así el arranque siguiente informa app=deploy y no "hard?" (cuelgue).
@@ -239,31 +248,7 @@ def leave_safe(port):
     print("✓ la app arranca en ~3 s (ver: python tools/deploy.py logs)")
 
 
-def check_versions(port, use_mpy):
-    """MicroPython de la tarjeta vs mpy-cross: un .mpy de otra versión puede no
-    importar (o importar con otro bytecode). → None si está bien, o el motivo."""
-    r = mpremote(port, "exec", "import sys; print('MPYVER %d.%d.%d' %"
-                 " sys.implementation.version[:3])", check=False, quiet=True)
-    out = r.stdout or ""
-    board = version_of(out.split("MPYVER", 1)[-1]) if "MPYVER" in out else None
-    if board is None:
-        return "no se pudo leer la versión de MicroPython de la tarjeta: %s" % out.strip()
-    print("  tarjeta: MicroPython %d.%d.%d" % board)
-    if not same_minor(board, version_of(BOARD_MPY)):
-        print("  ⚠ el proyecto está probado en %s (ver TROUBLESHOOTING → Versiones)"
-              % BOARD_MPY)
-    if not use_mpy:
-        return None
-    cross = version_of(find_mpy_cross()[1])
-    if not same_minor(board, cross):
-        return ("mpy-cross %s no corresponde a la tarjeta (%d.%d.%d). Instala la misma"
-                " versión:\n  \"%s\" -m pip install mpy-cross==%d.%d.%d\n(o --no-mpy)"
-                % ("%d.%d.%d" % cross if cross else "?", board[0], board[1], board[2],
-                   sys.executable, board[0], board[1], board[2]))
-    return None
-
-
-def deploy(port, use_mpy):
+def deploy(port, use_mpy, hotfix=False):
     files = build(use_mpy)
     secrets = os.path.join(DEVICE, "secrets.py")
     if not os.path.exists(secrets):
@@ -273,10 +258,21 @@ def deploy(port, use_mpy):
     print("→ %d archivos, %.1f KB" % (len(files), total / 1024))
 
     enter_safe(port)
-    why = check_versions(port, use_mpy)
+    why, frozen = check_versions(port, use_mpy, mpremote)
     if why:
         leave_safe(port)
         raise SystemExit("✗ No se copió nada: " + why)
+    if frozen:
+        note = firmware.stale_note(frozen)
+        if note:
+            print(note)
+        if not hotfix:      # lo congelado no se sube; sus copias en el VFS se borran
+            files = [(f, r) for f, r in files if not firmware.is_frozen(r)]
+            r = mpremote(port, "exec", firmware.CLEAN % (sorted(PRESERVE),), quiet=True)
+            print("  ✓ firmware propio: lib/ y app congelados (%s .py/.mpy viejos borrados)"
+                  % (r.stdout or "").split("CLEAN")[-1].strip())
+    elif hotfix:
+        print("  (firmware genérico: --hotfix no hace falta, lib/ se sube siempre)")
 
     # Carpetas primero, padres incluidos: en una tarjeta recién flasheada no existe ni
     # /lib (antes solo se creaban las que tienen archivos, y el error se ignoraba).
@@ -303,6 +299,9 @@ def deploy(port, use_mpy):
         mpremote(port, *args, quiet=True)
         for _, remote in files[i:i + batch]:
             print("  ✓", remote)
+    if frozen and hotfix:
+        mpremote(port, "exec", firmware.OVERRIDE_ON, quiet=True)
+        print("  ✓ /lib/.override: /lib tapa lo congelado hasta el próximo deploy sin --hotfix")
 
     r = mpremote(port, "exec", "import os; s=os.statvfs('/'); print(s[0]*s[3]//1024)",
                  check=False, quiet=True)
@@ -316,16 +315,21 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("action", nargs="?", default="deploy",
                     choices=("deploy", "safe", "run", "logs", "lasterror", "memprofile", "sync",
-                             "tlstest"))
+                             "tlstest", "firmware", "backup"))
     ap.add_argument("--port", default=os.environ.get("CLIMA_PORT", "COM7"),
                     help="puerto serial (por defecto COM7 o $CLIMA_PORT)")
     ap.add_argument("--no-mpy", action="store_true", help="subir .py sin compilar")
+    ap.add_argument("--hotfix", action="store_true", help="firmware propio: subir también lib/")
+    ap.add_argument("--erase", action="store_true", help="firmware: borrar toda la flash")
+    ap.add_argument("--bin", default=firmware.BIN, help="firmware: imagen para 0x1000")
     ap.add_argument("--load", metavar="URL", help="tlstest: carga tipo dashboard contra"
                     " http://<ip> de la tarjeta durante la prueba")
     a = ap.parse_args()
 
     import importlib.util
 
+    if a.action == "firmware":
+        return firmware.flash(a.port, a.bin, a.erase)
     if importlib.util.find_spec("mpremote") is None:
         raise SystemExit(
             "Falta mpremote en este Python (%s).\nInstálalo en ESTE intérprete:\n"
@@ -341,7 +345,11 @@ def main():
                                                          PIP_MPY_CROSS))
     print("Puerto: %s  (⚠ cierra Thonny antes de continuar)" % a.port)
     if a.action == "deploy":
-        deploy(a.port, not a.no_mpy)
+        deploy(a.port, not a.no_mpy, a.hotfix)
+    elif a.action == "backup":
+        enter_safe(a.port)
+        firmware.backup(a.port, mpremote)
+        leave_safe(a.port)
     elif a.action == "safe":
         enter_safe(a.port)
     elif a.action == "run":

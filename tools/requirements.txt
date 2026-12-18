@@ -3,3 +3,4 @@
 mpremote==1.29.0          # compatible con la 1.23; trae la corrección del CP210x
 mpy-cross==1.23.0         # DEBE coincidir con la tarjeta en mayor.menor (deploy.py lo verifica)
 pyserial>=3.5
+esptool>=4.7,<5           # deploy.py firmware (flasheo a 115200)

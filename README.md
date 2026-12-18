@@ -15,6 +15,13 @@ firmware se flashea con esptool siguiendo la receta de
 código se sube por el REPL con `tools/deploy.py`. Hasta 0.5.7 la tarjeta corrió
 MicroPython 1.22.1 y la 0.6.0 corrió en 1.29.0; por qué 1.23 y los números de
 memoria de cada versión: TROUBLESHOOTING → Versiones probadas.
+
+**Desde 0.7.0: firmware propio** (MicroPython 1.23.0, mismo ESP-IDF 5.0.4) con
+`device/lib`, `app.py` y `appboot.py` congelados, tabla de 16 MB (VFS de ~14 MB y
+partición de volcado). Se compila en Docker (`tools/firmware.py build`) y se
+flashea con `tools/deploy.py firmware`; `config.py`, `secrets.py`, `www/` y
+`certs/` siguen en el VFS. Guía completa, verificación y vuelta al genérico:
+[docs/FIRMWARE.md](docs/FIRMWARE.md).
 El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 (tag `arduino-v0.2.0`).
 
@@ -27,6 +34,7 @@ El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 | M2 | PT100 / MAX31865: SPI hw modo 1 (con respaldo SoftSPI), one-shot asíncrono, doble lectura, fallas, IEC 60751, T/R/raw por serial; NTP con rotación de servidores | ✅ 46 pruebas (chip simulado) · ⏳ validar en tarjeta |
 | 3 | Agregador de 5 min, almacenamiento en flash (registro de 29 B, 100 días), precarga tras reinicio; **modo envío por reinicio** (esqueleto: prueba TLS a Google y Telegram); motivo del reinicio por RTC; recortes de RAM | ✅ 66 pruebas · ✅ validada en tarjeta (registros, modo envío 3/3 TLS verificado) |
 | 4 | `/api/history` por partes, `/api/channels`, `POST /api/config` (token) → `/config.json`; dashboard con «¿Ventilar ahora?», gráficas 24 h / 7 días (Chart.js) y configuración; receptor Apps Script y `tools/check_services.py` | ✅ 77 pruebas + MicroPython 1.22.1 (unix) · ⏳ validar en tarjeta |
+| 0.7.0 | Firmware propio: MicroPython 1.23.0 con `lib/`, `app` y `appboot` congelados (montón en reposo ~38 KB medido en unix vs ~97 KB), tabla de 16 MB + `coredump`, build en Docker, `deploy.py firmware/backup/--hotfix`, `/api/status` → `firmware` | ✅ pruebas + build (app 1,77 MB, 87 % de la partición) · ⏳ flashear y verificar (docs/FIRMWARE.md §4) |
 | 0.6.2 | Brownout bien clasificado (`pwron` + registro 12 ya no sale como `PANIC`), más contexto en la línea `boot` (`prev=wifi.act@9s`, `risk=`), pasos `wifi.act`/`wifi.tx`, reintento del WiFi en nivel 2 tras 10 min (vuelve a nivel 2 si falla; espera duplicada) | ✅ pruebas · ⏳ validar en tarjeta |
 | 0.6.1 | MicroPython 1.23.0: recorte de la huella de Python (~12 KB: arranque, `/api/status`, PT100 y `bootinfo` bajo demanda; `ble_min` apagado), retención adaptada al VFS de 2 MB, umbrales de memoria sobre el libre real, `deploy.py` fijado a la versión de la tarjeta, saltos sin referencia = `confirming` | ✅ pruebas + MicroPython 1.23 (unix 32 bits, app completa) · ⏳ validar en tarjeta |
 | 0.6 | MicroPython 1.29.0: `deploy.py` con mpy-cross/mpremote 1.29, almacenamiento `/data/AAAAMM/DD.bin` (2 años), TLS con `SSLContext`, `tlstest` en vivo, detector de saltos con coherencia/rango/referencia al arrancar, modo degradado con nivel y arranque | ✅ 121 pruebas + MicroPython 1.29 (unix, TLS local) · ⏳ validar en tarjeta |
@@ -37,7 +45,7 @@ El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 
 ```
 device/                 lo que se copia a la tarjeta (raíz del sistema de archivos)
-  boot.py, main.py      main.py = ventana de 2 s + MODO SEGURO + arranque de app
+  boot.py, main.py      main.py → system/start.py: ventana de 2 s + MODO SEGURO + arranque de app
   app.py                tareas asyncio y lazo principal (modo normal)
   config.py             pines, canales, tiempos (único lugar con GPIOs); se sube compilado
   certs/                CA raíz en PEM para verificar TLS en el modo envío
@@ -54,7 +62,9 @@ device/                 lo que se copia a la tarjeta (raíz del sistema de archi
     alerts/  (fase 5)
   www/index.html        dashboard (se sube comprimido en gzip; Chart.js viene de la CDN)
 tests/                  pruebas unittest en CPython (lógica pura)
-tools/deploy.py         despliegue por mpremote
+tools/deploy.py         despliegue por mpremote (y flasheo: deploy.py firmware)
+tools/firmware.py       build del firmware propio en Docker y revisión de la imagen
+firmware/               placa CLIMA_CASA (manifest de lo congelado, particiones), build.sh
 tools/check_services.py prueba desde el PC el Apps Script y el bot de Telegram
 apps_script/Code.gs     receptor en Google Sheets (Web App)
 docs/                   flasheo pvvx, troubleshooting, calibración, envío real

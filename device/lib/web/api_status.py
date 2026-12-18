@@ -82,6 +82,24 @@ def _read_json(path):
         return None
 
 
+def _firmware():
+    """Firmware propio (clima_build congelado, 0.7.0) o genérico, y si /lib lo tapa."""
+    import sys
+
+    try:
+        import clima_build as b
+
+        r = {"frozen": True, "version": b.FW_VERSION, "commit": b.COMMIT, "dirty": b.DIRTY,
+             "date": b.DATE}
+        unload("clima_build")
+    except ImportError:
+        r = {"frozen": False}
+    p = sys.path
+    r["micropython"] = "%d.%d.%d" % tuple(sys.implementation.version[:3])
+    r["override"] = ".frozen" in p and "/lib" in p and p.index("/lib") < p.index(".frozen")
+    return r
+
+
 def _status_items():
     """Pares (sección, valor) de /api/status, calculados uno a uno."""
     # Módulos con hardware: se importan aquí para que latest() sea probable en CPython.
@@ -90,6 +108,7 @@ def _status_items():
     from web import server
 
     yield "fw", config.FW_VERSION
+    yield "firmware", _firmware()
     yield "uptime_s", clock.uptime_s()
     from system import bootview
 

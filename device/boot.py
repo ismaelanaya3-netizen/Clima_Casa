@@ -8,6 +8,22 @@ import micropython
 # El REPL/raw REPL lo reactiva por su cuenta al ejecutar cada orden.
 micropython.kbd_intr(-1)
 
+# Firmware propio (0.7.0): lib/, app y appboot van congelados (.frozen) y /lib
+# NO puede reemplazarlos (sys.path = ['', '.frozen', '/lib']). Para un arreglo
+# sin reflashear, tools/deploy.py hotfix copia los .mpy a /lib y crea
+# /lib/.override: entonces /lib va ANTES que .frozen. Un app.mpy en la raíz ya
+# tiene prioridad ('' va primero). Con el firmware genérico no cambia nada.
+try:
+    import os
+    import sys
+
+    os.stat("/lib/.override")
+    sys.path.remove("/lib")
+    sys.path.insert(sys.path.index(".frozen") if ".frozen" in sys.path else 1, "/lib")
+    print("[boot] /lib/.override: /lib antes que el firmware congelado")
+except (OSError, ValueError):
+    pass
+
 # LO PRIMERO (antes de WiFi/BLE): motivo de este arranque, etapa a la que llegó
 # el anterior y contador de arranques → /events.txt (una línea) y RTC.
 # Un ciclo de reinicios activa el modo degradado (ver system/bootinfo.py).

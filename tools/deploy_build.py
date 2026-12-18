@@ -124,3 +124,34 @@ MKDIRS = ("import os\nbad=[]\nfor d in %r:\n try:\n  os.mkdir(d)\n except OSErro
           "  if e.errno != 17:\n   bad.append((d, e.errno))\nprint('MKDIR_FAIL', bad)")
 
 
+def check_versions(port, use_mpy, mpremote):
+    """MicroPython de la tarjeta vs mpy-cross: un .mpy de otra versión puede no
+    importar (o importar con otro bytecode). → (None si está bien o el motivo,
+    build congelado {'version','commit','dirty'} o None con el firmware genérico)."""
+    import firmware
+
+    r = mpremote(port, "exec", firmware.PROBE, check=False, quiet=True)
+    out = r.stdout or ""
+    board, frozen = firmware.parse_probe(out)
+    if board is None:
+        return "no se pudo leer la versión de MicroPython de la tarjeta: %s" % out.strip(), None
+    print("  tarjeta: MicroPython %d.%d.%d, %s" % (board + (
+        "firmware propio %s (commit %s)" % (frozen["version"], frozen["commit"])
+        if frozen else "firmware genérico",)))
+    why = _check_cross(board, use_mpy)
+    return why, frozen
+
+
+def _check_cross(board, use_mpy):
+    if not same_minor(board, version_of(BOARD_MPY)):
+        print("  ⚠ el proyecto está probado en %s (ver TROUBLESHOOTING → Versiones)"
+              % BOARD_MPY)
+    if not use_mpy:
+        return None
+    cross = version_of(find_mpy_cross()[1])
+    if not same_minor(board, cross):
+        return ("mpy-cross %s no corresponde a la tarjeta (%d.%d.%d). Instala la misma"
+                " versión:\n  \"%s\" -m pip install mpy-cross==%d.%d.%d\n(o --no-mpy)"
+                % ("%d.%d.%d" % cross if cross else "?", board[0], board[1], board[2],
+                   sys.executable, board[0], board[1], board[2]))
+    return None

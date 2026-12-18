@@ -1,0 +1,8 @@
+# Clima Casa, 16 MB: como partitions-16MiB.csv de MicroPython 1.23 (app de
+# 1984 KB, VFS de ~14 MB) más 64 KB al final para el volcado de un PANIC.
+# Name,   Type, SubType,  Offset,   Size,     Flags
+nvs,      data, nvs,      0x9000,   0x6000,
+phy_init, data, phy,      0xf000,   0x1000,
+factory,  app,  factory,  0x10000,  0x1F0000,
+vfs,      data, fat,      0x200000, 0xDF0000,
+coredump, data, coredump, 0xFF0000, 0x10000,

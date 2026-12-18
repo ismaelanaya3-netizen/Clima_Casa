@@ -1,0 +1,13 @@
+# 16 MB de flash y tabla de particiones propia (firmware/build.sh copia el CSV
+# a ports/esp32, donde ESP-IDF lo busca).
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-clima-16MiB.csv"
+
+# Volcado de memoria (core dump) a la partición "coredump" tras un PANIC: se lee
+# después con esp-coredump y firmware/out/firmware.elf (docs/FIRMWARE.md).
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
+CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
+CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=64

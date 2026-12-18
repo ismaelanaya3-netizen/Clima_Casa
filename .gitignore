@@ -13,3 +13,10 @@ __pycache__/
 .vscode/
 .DS_Store
 *.swp
+
+# Firmware propio (tools/firmware.py build)
+firmware/out/
+firmware/build/
+
+# Respaldos de la tarjeta (deploy.py backup): traen secrets.py
+backup/

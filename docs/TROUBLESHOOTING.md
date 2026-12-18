@@ -198,6 +198,10 @@ partición del otro. Repetir la receta completa (**erase-flash** y
 un firmware propio o una actualización no arranca, o arranca en ciclo. Conservar
 una copia local del `.bin` para no depender de la descarga.
 
+Firmware propio (0.7.0, código congelado, tabla de 16 MB): compilar, flashear,
+verificar, hotfix y **cómo volver al genérico 1.23.0 + 0.6.x** en
+[FIRMWARE.md](FIRMWARE.md) (§3 y §7).
+
 ### Cómo recuperar acceso si el programa se cuelga
 
 El REPL es la vía de acceso diaria (reflashear borra todo). El watchdog de ESP32
