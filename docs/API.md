@@ -235,5 +235,5 @@ fija (~1 KB); `BLE_PERMIN_KEEP = 0` lo apaga.
 `unexpected` = el reinicio anterior fue anómalo.
 `storage`: días, registros, primer día, `last_ts`, `free_kb`, `cursor` (último
 registro enviado) y `pending` (registros por enviar). `sync`: configuración y
-`last` = resultado completo del último modo envío (`/sync_last.json`).
+`last` = resultado completo del último modo envío (`/sync_last.json`). Desde 0.7.2 incluye `net` (`ip`, `gw`, `dns` que dio el DHCP) y en cada paso `dns_tries` (intentos de resolución).
 

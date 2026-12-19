@@ -169,19 +169,38 @@ modo envío por reinicio y se anotan `errors`, `idf_free_min`, `idf_largest_min`
 `gc_free_min` y `growths`. El commit C deja además el reinicio como respaldo: si
 el envío en vivo falla dos veces seguidas, esa hora se envía por reinicio.
 
-### mbedTLS del firmware propio (0.7.1)
+### mbedTLS del firmware propio (0.7.1 → 0.7.2)
 
 | Opción | Valor | Efecto estimado en el handshake |
 |---|---|---|
-| `MBEDTLS_DYNAMIC_BUFFER` | `y` | búferes por registro (~3–6 KB) en vez de 16,7 + 4,4 KB fijos: +15–17 KB |
+| `MBEDTLS_DYNAMIC_BUFFER` | **`n` desde 0.7.2** (`y` en 0.7.1) | habría dado +15–17 KB, pero **corrompe el montón** con el TLS no bloqueante de MicroPython (ver abajo) |
 | `MBEDTLS_SSL_KEEP_PEER_CERTIFICATE` | `n` | −~4 KB tras el handshake (`getpeercert()` devuelve `None`) |
 | `MBEDTLS_ASYMMETRIC_CONTENT_LEN` (IN 16384 / OUT 4096) | sin cambio | ya era el valor de ESP-IDF 5.0.4 |
 | `MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH` | no | incompatible con el búfer dinámico; solo sirve si el servidor negocia el tamaño de fragmento |
 
 Medido con 0.7.0 (sin esas opciones): ~45–48 KB de ESP-IDF por handshake,
-`idf_free_min` 10 108 B, bloque mínimo 3 072 B. Si el búfer dinámico diera
-problemas (handshakes que fallan con un error de mbedTLS), volver a flashear la
-imagen 0.7.0 sin `--erase`: el VFS se conserva.
+`idf_free_min` 10 108 B, bloque mínimo 3 072 B. Con 0.7.2 se espera poco cambio en
+el peor momento (~0–2 KB, estimación) y ~4 KB más tras el handshake.
+
+**Pánico de 0.7.1 (búfer dinámico).** En el primer handshake de `tlstest`:
+`LoadProhibited` en `tlsf_walk_pool` ← `multi_heap_get_info_impl` ←
+`esp32.idf_heap_info` (la tarea que mide la memoria cada 20 ms), con
+`EXCVADDR` 0x9d4c321c: la cabecera de un bloque del montón de ESP-IDF ya estaba
+**sobrescrita**; recorrer el montón solo lo descubrió. Lo único en C que cambió
+respecto de 0.7.0 (20/20 sin errores) fue el búfer dinámico. Probable mecanismo:
+`esp_mbedtls_add_rx_buffer()` (ESP-IDF 5.0–5.4) apunta la cabecera del registro a
+un arreglo en la pila y, si la lectura devuelve `WANT_READ` —lo normal con
+`asyncio`—, sale dejando ese puntero colgado; el registro siguiente se arma con
+una cabecera basura y el búfer reservado no coincide con lo que se escribe.
+
+Decodificar otro pánico: con el `.elf` del MISMO build,
+
+```bash
+xtensa-esp32-elf-addr2line -pfiaC -e firmware/out/clima-casa.elf <direcciones del Backtrace>
+```
+
+(dentro de `espressif/idf:v5.0.4`), o el volcado completo con `esp-coredump`
+(§6).
 
 ## 5. Arreglo rápido sin reflashear (hotfix)
 

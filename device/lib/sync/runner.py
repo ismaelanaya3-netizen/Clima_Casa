@@ -33,6 +33,7 @@ except ImportError:
     esp32 = None
 
 _t0 = time.ticks_ms()
+_dns_down = False
 
 
 def _elapsed():
@@ -73,6 +74,37 @@ def _wifi():
     return w
 
 
+def _net(w):
+    """IP, puerta de enlace y servidor DNS que dio el DHCP (al resultado y al serial)."""
+    try:
+        ip, _mask, gw, dns = w.ifconfig()
+    except Exception as e:  # noqa: BLE001
+        return {"error": repr(e)[:40]}
+    if dns in ("0.0.0.0", "", None):
+        _say("⚠ el DHCP no dio servidor DNS (%s)", dns)
+    return {"ip": ip, "gw": gw, "dns": dns}
+
+
+def resolve(host):
+    """getaddrinfo con reintentos. OSError(-202) = EAI_FAIL de lwIP: falló el DNS
+    (servidor que no responde, sin DNS en el DHCP, tiempo agotado). → (addr, intentos)."""
+    import socket
+
+    global _dns_down
+    # Si un host ya agotó los reintentos, los demás prueban una vez: cada intento
+    # fallido puede tardar varios s y el WDT del modo envío (SYNC_MAX_S) no espera.
+    n = 1 if _dns_down else config.SYNC_DNS_TRIES
+    for i in range(n):
+        try:
+            return socket.getaddrinfo(host, 443, 0, socket.SOCK_STREAM)[0][-1], i + 1
+        except OSError as e:
+            _say("DNS %s intento %d/%d: %r", host, i + 1, n, e)
+            if i + 1 == n:
+                _dns_down = True
+                raise OSError("dns: %r tras %d intentos" % (e, n)) from None
+            time.sleep_ms(config.SYNC_DNS_RETRY_MS)
+
+
 def _ensure_time():
     """Con hora válida no hace nada (la RTC la conserva tras machine.reset())."""
     if timeutil.now_unix():
@@ -102,7 +134,7 @@ def tls_head(host, ca, verify):
     try:
         if verify:
             tlsctx.ca(ca)            # el PEM se lee antes de medir la memoria
-        addr = socket.getaddrinfo(host, 443, 0, socket.SOCK_STREAM)[0][-1]
+        addr, r["dns_tries"] = resolve(host)
         r.update(_mem())             # memoria justo antes del handshake
         t = time.ticks_ms()
         s = socket.socket()
@@ -157,9 +189,10 @@ def run():
     try:
         res["mem"]["boot"] = _mem()
         rtcstate.update(risk="sync:wifi")
-        _wifi()
+        res["net"] = _net(_wifi())
         res["mem"]["wifi"] = _mem()
-        _say("WiFi en %d ms | idf %d, bloque %d", _elapsed(), res["mem"]["wifi"]["idf_free"],
+        _say("WiFi en %d ms (%s, DNS %s) | idf %d, bloque %d", _elapsed(),
+             res["net"].get("ip"), res["net"].get("dns"), res["mem"]["wifi"]["idf_free"],
              res["mem"]["wifi"]["idf_largest"])
         rtcstate.update(risk="sync:ntp")
         res["time_ok"] = _ensure_time()

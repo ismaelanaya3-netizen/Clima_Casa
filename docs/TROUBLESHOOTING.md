@@ -414,6 +414,7 @@ dashboard cerrado. Llenado = plano después de ~20 min; fuga = sigue subiendo.
 | `detail` = `sin hora válida` | Sin hora no se verifican certificados. Ocurre tras un corte de energía sin NTP: el modo envío prueba NTP; revisar el WiFi |
 | `detail` = `FileNotFoundError` / `ENOENT` | Falta `/certs/*.pem` en la tarjeta: volver a desplegar |
 | `app=wdt@sync:…` | Se pasó de `SYNC_MAX_S`. La operación de la marca es la que se colgó. Los datos siguen pendientes |
+| `detail` = `dns: OSError(-202) tras 3 intentos` | `-202` = `EAI_FAIL` de lwIP: **falló el DNS**, no TLS ni memoria (servidor DNS que no responde, el DHCP no dio DNS, tiempo agotado). Desde 0.7.2 el modo envío anota `sync.last.net` (`ip`, `gw`, `dns`) y reintenta `SYNC_DNS_TRIES` veces; si un host los agota, los siguientes prueban una vez (el WDT de `SYNC_MAX_S` no espera). Probar desde el REPL: `w.ifconfig()[3]` y `socket.getaddrinfo("script.google.com", 443)`; revisar el DNS del router |
 | `sync_err` con `WiFi sin conexión` | El WiFi no conectó en `SYNC_WIFI_TIMEOUT_S` (15 s) |
 | Nunca corre cada hora | `SYNC_ENABLED = False` (por defecto), sin hora válida (no se guardan registros) o WiFi caído en el momento del registro de las :55 |
 
