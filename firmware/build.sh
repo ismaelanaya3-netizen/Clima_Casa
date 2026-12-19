@@ -38,7 +38,13 @@ MICROPYTHON = "${MP_TAG#v}"
 PY
 
 cd "$SRC/ports/esp32"
+# ESP-IDF solo aplica SDKCONFIG_DEFAULTS a opciones que aún no están en el
+# sdkconfig del build: se regenera siempre para que un cambio en sdkconfig.board
+# (p. ej. mbedTLS) no quede ignorado en silencio.
+rm -f build-CLIMA_CASA/sdkconfig
 make BOARD_DIR="$BOARD_DIR" -j"$(nproc)"
+grep -E "MBEDTLS_DYNAMIC_BUFFER|MBEDTLS_SSL_KEEP_PEER|ESPTOOLPY_FLASHSIZE_16MB|COREDUMP_ENABLE_TO_FLASH" \
+    build-CLIMA_CASA/sdkconfig
 
 B=build-CLIMA_CASA
 cp $B/firmware.bin "$OUT/clima-casa-firmware.bin"                 # va en 0x1000

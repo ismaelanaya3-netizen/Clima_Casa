@@ -145,7 +145,9 @@ desde el arranque), `idf_min_last` (durante la última respuesta), `idf_waits` y
 Desde 0.5.5: `aborted` (respuestas cortadas: sin memoria tras `HTTP_IDF_WAIT_MS`
 o más de `HTTP_RESPONSE_MAX_S`), `mem_busy` (503 porque ESP-IDF ya estaba bajo el
 piso al llegar la petición), `wd_cancels` y `restarts` (acciones del watchdog
-lógico del servidor, `web/watchdog.py`).
+lógico del servidor, `web/watchdog.py`). Desde 0.7.1: `held` (503 con
+`Retry-After: 5` durante un envío TLS en vivo; no cuentan como `rejected` ni para
+el watchdog).
 
 Configuración HTTP (`config.py`, 0.6.1 para la 1.23): `HTTP_CHUNK` 384 B,
 `HTTP_MAX_CONN` 1; un trozo solo se escribe si ESP-IDF libre ≥ `HTTP_IDF_FLOOR`
@@ -199,7 +201,10 @@ tape lo congelado: hotfix activo). Ver [FIRMWARE.md](FIRMWARE.md).
 `tools/deploy.py tlstest` (también en `/tlstest.json`): `running`, `n`, `done`,
 `ok`, `errors` (`{"ENOMEM": 2, …}`), `idf_free_before`, `idf_free_min` e
 `idf_largest_min` (mínimos durante los handshakes), `gc_free_min`, `ms_avg`,
-`ms_max`, `http_served` (peticiones web atendidas durante la prueba), `try`
+`ms_max`, `http_served` (peticiones web atendidas durante la prueba), desde 0.7.1
+`http_held` (503 por el envío), `growths` (veces que el montón creció durante la
+prueba), `quiet` (`{"web_503": true, "ble_pause": true}`) y `idf_largest_min`/
+`gc_free_min` en el criterio (`gc_free_min` = libre real), `try`
 (últimos 6 intentos: `[host, ms, idf_min, bloque_min, error]`), `pass` y
 `criterion`.
 

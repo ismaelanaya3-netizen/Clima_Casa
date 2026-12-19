@@ -147,10 +147,41 @@ python tools/deploy.py tlstest
 python tools/deploy.py tlstest --load http://<ip>
 ```
 
+Desde 0.7.1 cada intento corre como el envío en vivo (`sync/quiet.py`): la web
+responde 503 con `Retry-After: 5` (`http_held`), el escaneo BLE se pausa y se
+recolecta antes del handshake. Con `--load` el dashboard recibe esos 503 y
+reintenta.
+
 **Decisión del commit C (TLS en vivo, sin el reinicio a modo envío):** si las dos
-pasan (`pass: true`: 20/20 OK, sin `ENOMEM`, ESP-IDF libre ≥ el piso en todos los
-handshakes) se hace el commit C. Si alguna falla, se queda el modo envío y se
-anotan `errors`, `idf_free_min` e `idf_largest_min` para decidir.
+pasan (`pass: true`) se hace el commit C. Criterio (`criterion` en el resultado):
+
+| Dato | Piso |
+|---|---|
+| intentos OK | 20/20, sin `ENOMEM` |
+| `idf_free_min` (ESP-IDF libre en el peor momento) | ≥ 16 384 B |
+| `idf_largest_min` (bloque mayor) | ≥ 6 144 B |
+| `gc_free_min` (libre REAL del montón: `gc.mem_free()` menos el bloque de ESP-IDF) | ≥ 8 192 B |
+| `growths` (el montón creció durante la prueba) | 0 |
+
+Ojo al comparar con 0.7.0: allí `gc_min` incluía el bloque de ESP-IDF que la 1.23
+suma a `gc.mem_free()` (unos KB de más). Si alguna prueba no pasa, se queda el
+modo envío por reinicio y se anotan `errors`, `idf_free_min`, `idf_largest_min`,
+`gc_free_min` y `growths`. El commit C deja además el reinicio como respaldo: si
+el envío en vivo falla dos veces seguidas, esa hora se envía por reinicio.
+
+### mbedTLS del firmware propio (0.7.1)
+
+| Opción | Valor | Efecto estimado en el handshake |
+|---|---|---|
+| `MBEDTLS_DYNAMIC_BUFFER` | `y` | búferes por registro (~3–6 KB) en vez de 16,7 + 4,4 KB fijos: +15–17 KB |
+| `MBEDTLS_SSL_KEEP_PEER_CERTIFICATE` | `n` | −~4 KB tras el handshake (`getpeercert()` devuelve `None`) |
+| `MBEDTLS_ASYMMETRIC_CONTENT_LEN` (IN 16384 / OUT 4096) | sin cambio | ya era el valor de ESP-IDF 5.0.4 |
+| `MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH` | no | incompatible con el búfer dinámico; solo sirve si el servidor negocia el tamaño de fragmento |
+
+Medido con 0.7.0 (sin esas opciones): ~45–48 KB de ESP-IDF por handshake,
+`idf_free_min` 10 108 B, bloque mínimo 3 072 B. Si el búfer dinámico diera
+problemas (handshakes que fallan con un error de mbedTLS), volver a flashear la
+imagen 0.7.0 sin `--erase`: el VFS se conserva.
 
 ## 5. Arreglo rápido sin reflashear (hotfix)
 
