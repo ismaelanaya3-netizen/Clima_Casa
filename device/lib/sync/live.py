@@ -10,6 +10,9 @@
 # Respaldo: tras config.SYNC_LIVE_FAILS_MAX fallos SEGUIDOS se reinicia en modo
 # envío (trigger._go("live_fallback")): el reinicio limpia la memoria y el
 # contador (vive en RAM), así que el envío siguiente vuelve a intentar en vivo.
+# Desde 0.7.4 (post.py, gate): si justo antes de un handshake ESP-IDF libre <
+# config.SYNC_LIVE_PRE_HS_MIN o el montón de Python ya creció, el envío se aborta
+# SIN intentar el handshake y pasa DIRECTO al respaldo (sin esperar 2 fallos).
 # Resultado: /sync_live.json y /api/status → sync.live (también tras reiniciar).
 # El módulo (y post, quiet, tlsctx, memwatch) se descarga al terminar cada envío.
 import asyncio
@@ -39,7 +42,9 @@ def load():
         return None
 
 
-async def _send(store, res):
+async def _send(store, res, gate=True, dry=None):
+    """El camino del envío en vivo, medido. tlstest lo llama igual (gate=False,
+    dry=True): misma secuencia de imports, contexto, búfer, quiet y saltos."""
     from sync import memwatch, post, quiet
 
     w = memwatch.Watch()
@@ -47,8 +52,9 @@ async def _send(store, res):
     try:
         if store is None:
             raise ValueError("sin almacenamiento")
-        res.update(await asyncio.wait_for(post.send(store, config.SYNC_DRY_RUN, quiet, w),
-                                          config.SYNC_LIVE_TIMEOUT_S))
+        res.update(await asyncio.wait_for(
+            post.send(store, config.SYNC_DRY_RUN if dry is None else dry, quiet, w, gate=gate),
+            config.SYNC_LIVE_TIMEOUT_S))
     except asyncio.TimeoutError:
         res["ok"], res["error"] = False, "timeout %d s" % config.SYNC_LIVE_TIMEOUT_S
     except Exception as e:  # noqa: BLE001
@@ -56,9 +62,13 @@ async def _send(store, res):
     finally:
         await w.stop()
         quiet.end()                      # por si un timeout cortó a mitad de handshake
+        from sync import tlsctx
+
+        tlsctx.drop()                    # el contexto se libera al terminar el envío
     m = w.result()
     res.update(m)
     res["idf_min"] = m["idf_free_min"]
+    res["idf_pre_hs"] = m["idf_pre_hs_min"]
 
 
 async def run(reason, agg=None, store=None):
@@ -91,17 +101,21 @@ async def run(reason, agg=None, store=None):
         res["ms"] = time.ticks_diff(time.ticks_ms(), t)
         trigger.live_fails = 0 if res.get("ok") else trigger.live_fails + 1
         res["fails"] = trigger.live_fails
-        fallback = not res.get("ok") and trigger.live_fails >= config.SYNC_LIVE_FAILS_MAX
+        # sin memoria para el handshake (gate): directo al respaldo, sin intentarlo
+        fallback = not res.get("ok") and (bool(res.get("aborted"))
+                                          or trigger.live_fails >= config.SYNC_LIVE_FAILS_MAX)
         res["fallback"] = fallback
         trigger.live_last = res
         trigger.live_busy = False
         _save(res)
-        print("[sync] en vivo (%s) %s: %d filas, %d B en %d ms | idf_min %d, bloque %d,"
-              " margen vivo %d (cap %d, vivo máx %d), crecimientos %d%s" % (
-                  reason, "OK" if res.get("ok") else "FALLÓ", res.get("rows") or 0,
-                  res.get("bytes") or 0, res["ms"], res.get("idf_min") or 0,
+        print("[sync] en vivo (%s) %s: %d filas, %d B en %d ms | idf_pre_hs %s, idf_min %d,"
+              " bloque %d, margen vivo %d (cap %d, vivo máx %d), creció %s%s" % (
+                  reason, "ABORTADO" if res.get("aborted") else
+                  ("OK" if res.get("ok") else "FALLÓ"), res.get("rows") or 0,
+                  res.get("bytes") or 0, res["ms"], res.get("idf_pre_hs"),
+                  res.get("idf_min") or 0,
                   res.get("idf_largest_min") or 0, res.get("gc_headroom_min") or 0,
-                  res.get("gc_cap") or 0, res.get("gc_live_max") or 0, res["growths"],
+                  res.get("gc_cap") or 0, res.get("gc_live_max") or 0, res.get("gc_grew"),
                   (" — " + res["error"]) if res.get("error") else ""))
         (log.info if res.get("ok") else log.warn)(
             "sync", "envío en vivo %s (%s): %s filas, %s B, %d ms, margen vivo %s B%s",
@@ -110,9 +124,11 @@ async def run(reason, agg=None, store=None):
             (" — " + res["error"]) if res.get("error") else "")
         from core.lazy import unload
 
-        for m in ("sync.post", "sync.quiet", "sync.tlsctx", "sync.memwatch", "sync.live"):
+        for m in ("sync.post", "sync.payload", "sync.quiet", "sync.tlsctx", "sync.memwatch",
+                  "sync.live"):
             unload(m)
     if fallback:
-        log.warn("sync", "%d envíos en vivo fallidos seguidos: respaldo por reinicio",
-                 trigger.live_fails)
+        log.warn("sync", "envío en vivo %s: respaldo por reinicio",
+                 "abortado (" + res["aborted"] + ")" if res.get("aborted") else
+                 "fallido %d veces seguidas" % trigger.live_fails)
         trigger._go("live_fallback", ag=agg.dump() if agg is not None else None)

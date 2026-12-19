@@ -42,7 +42,7 @@ MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rt
 # Bajo demanda: se cargan al usarlos y se descargan (core.lazy) — no cuentan en reposo.
 LAZY = ("system.events", "system.bootinfo", "system.bootview", "core.settings", "core.history", "rtd.setup",
         "web.api_status", "appboot", "ble.capture", "sync.tlsctx", "sync.tlstest", "sync.runner",
-        "system.degraded", "sync.quiet", "sync.memwatch", "sync.post", "sync.live")
+        "system.degraded", "sync.quiet", "sync.memwatch", "sync.post", "sync.payload", "sync.live")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))
@@ -131,7 +131,7 @@ class Load(threading.Thread):
                                                           self.worst_ms))
 
 
-def tlstest(port, open_serial, load_url=None, timeout_s=480):
+def tlstest(port, open_serial, load_url=None, timeout_s=900):
     load = None
     if load_url:
         load = Load(load_url)
@@ -185,6 +185,11 @@ def tlstest(port, open_serial, load_url=None, timeout_s=480):
               " (asignado máx con basura %s B; métrica vieja gc_free_min %s B)"
               % (r.get("gc_cap"), r.get("gc_live_max"), r["gc_headroom_min"],
                  r.get("gc_alloc_max"), r.get("gc_free_min")))
+        if "idf_pre_hs_min" in r:        # 0.7.4: mismo camino que el envío en vivo
+            print("    camino del envío en vivo (%s): %s handshakes, %s B enviados; ESP-IDF"
+                  " antes del handshake mín %s B; el montón creció %s veces"
+                  % (r.get("mode"), r.get("hs"), r.get("bytes"), r["idf_pre_hs_min"],
+                     r.get("gc_grew")))
         pg, pi = r.get("phase_gc_max") or [0, 0, 0], r.get("phase_idf_max") or [0, 0, 0]
         print("    por fase (máx) contexto+CA / handshake / respuesta: Python vivo"
               " %d / %d / %d B, ESP-IDF %d / %d / %d B" % tuple(pg + pi))

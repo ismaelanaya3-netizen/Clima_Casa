@@ -211,7 +211,11 @@ prueba), `quiet` (`{"web_503": true, "ble_pause": true}`) y `idf_largest_min`/
 el criterio pide ≥ 8 192 B en vez de `gc_free_min`, que queda solo para comparar),
 `phases` (`["ctx", "handshake", "response"]`), `phase_gc_max` y `phase_idf_max`
 (consumo máximo por fase, Python vivo y ESP-IDF); `try` pasa a
-`[host, ms, idf_min, bloque_min, margen_vivo, [gc por fase], error]`.
+`[host, ms, idf_min, bloque_min, margen_vivo, [gc por fase], error]`. Desde 0.7.4 cada intento recorre el camino del envío en vivo: `path` = `"live"`,
+`mode` (`test` | `head`), `hs` (handshakes), `bytes`, `idf_pre_hs_min` (ESP-IDF
+libre justo antes de cada handshake; el criterio pide ≥ `SYNC_LIVE_PRE_HS_MIN`),
+`gc_grew` (veces que el montón creció; el criterio pide 0); `try` pasa a
+`[ms, idf_pre_hs, idf_min, bloque_min, margen_vivo, [gc por fase], gc_grew, error]`.
 
 `/api/latest` (campo nuevo, compatible v1): un canal lleva `"suspect": true` cuando
 la última lectura de temperatura fue un salto brusco rechazado (más de `JUMP_C`
@@ -249,7 +253,10 @@ URL de Apps Script), `ok`, `error`, `rows`, `bytes` (enviados, cabeceras incluid
 `ms`, `hops` (`[host, estado HTTP, ms]`), `written`/`skipped`/`last_ts` (lote real),
 `idf_min` (= `idf_free_min`), `idf_largest_min`, `gc_cap`, `gc_live_max`,
 `gc_alloc_max`, `gc_headroom_min`, `phase_gc`/`phase_idf`, `growths`, `fails` y
-`fallback` (`true` si tras este fallo se reinició en modo envío). Con
+`fallback` (`true` si tras este fallo se reinició en modo envío). Desde 0.7.4: `idf_pre_hs` (mínimo de ESP-IDF libre justo
+antes de un handshake), `gc_grew` y `aborted` (motivo, si el envío se abortó sin
+intentar el handshake: entonces `fallback` = `true` al primer intento).
+`console` añade `dup` (órdenes repetidas ignoradas). Con
 `SYNC_DRY_RUN = False`, un paso del modo envío por reinicio es `apps_script` con
 `post` = el mismo resultado.
 

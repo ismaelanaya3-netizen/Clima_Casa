@@ -205,6 +205,47 @@ intentar en vivo. Con `SYNC_DRY_RUN = True` el envío en vivo manda
 `APPS_SCRIPT_URL` en `secrets.py`, HEAD a los hosts de prueba. Resultado en
 `/api/status` → `sync.live` y `/sync_live.json`.
 
+### El fallo del envío en vivo de 0.7.3 y lo que cambia en 0.7.4
+
+Con 0.7.3 y `SYNC_MODE = "live"`, `deploy.py sync` dio
+`OSError(-20864, 'MBEDTLS_ERR_MD_ALLOC_FAILED')` en 449 ms, con `gc_alloc_max`
+56 432 B > `gc_cap` 56 000 B, `phase_idf` de la fase de contexto 27 480 B y
+`idf_min` 24 852 B.
+
+- **El error viene del montón de ESP-IDF.** En ESP-IDF 5.0.4 mbedTLS reserva con
+  `esp_mbedtls_mem_calloc` → `heap_caps_calloc(INTERNAL|8BIT)`. En el montón de
+  Python solo viven los objetos `SSLContext` y `SSLSocket` (`mp_obj_malloc`), y
+  esa asignación SÍ hace crecer el montón si falla.
+- **La causa fue Python.** En la fase de contexto el montón no alcanzó y creció:
+  `gc_try_add_heap` toma min(bloque mayor de ESP-IDF, montón actual) = ~27 KB.
+  En el handshake, `mbedtls_ssl_setup` reserva el búfer de entrada (~16,7 KB), el
+  de salida (~4,4 KB) y las estructuras; `mbedtls_md_setup` (SHA-256/384) ya no
+  cupo. mbedTLS deshace todo en el acto: el muestreo cada 20 ms no ve el pico, por
+  eso `idf_min` quedó alto. `growths` = 0 porque la 1.23 devuelve la zona nueva en
+  cuanto queda vacía, antes de que `health.watch()` mire.
+- **Por qué 4,6 KB en la fase de contexto (tlstest 2,2 KB):** el envío leía
+  `gts.pem` (2 676 B) dentro de la fase y lo dejaba en caché; tlstest lo leía
+  antes de medir.
+- Los dos fallos seguidos no fueron simultáneos (`live_busy` lo impide):
+  `deploy.py` repetía la orden cada 0,25 s durante 20 s y cada copia escribía un
+  evento (que carga `/events.txt` entero en RAM).
+
+0.7.4:
+
+| Cambio | Dónde |
+|---|---|
+| un solo `SSLContext` por envío, `gc.collect()` antes de crearlo, PEM leído, analizado y soltado | `sync/tlsctx.py` |
+| búfer de respuesta reservado tras el primer handshake; modo `head` agrupado por CA; cuerpo JSON en `sync/payload.py` (solo con datos) | `sync/post.py` |
+| `gc_grew` (asignado > capacidad, o montón estimado +8 KB) e `idf_pre_hs` (ESP-IDF libre justo antes de cada handshake) | `sync/memwatch.py` |
+| gate: si `idf_pre_hs` < `SYNC_LIVE_PRE_HS_MIN` (24 576 B) o `gc_grew` > 0, el envío en vivo se aborta **sin intentar** el handshake (`sync.live.aborted`) y pasa directo al respaldo por reinicio | `sync/post.py`, `sync/live.py` |
+| `tlstest` llama a `live._send` (mismo camino; sin datos y sin gate) y su criterio añade `idf_pre_hs_min` ≥ `SYNC_LIVE_PRE_HS_MIN` y `gc_grew` = 0 | `sync/tlstest.py` |
+| la tarjeta confirma `[console] orden sync aceptada` y `deploy.py` deja de repetir; repeticiones (envío en curso o < 30 s) solo suman `console.dup` | `system/console.py`, `tools/deploy.py` |
+
+⚠ Un handshake consume ~40–45 KB de ESP-IDF (0.7.0–0.7.2), así que con 24 KB
+antes del handshake fallaría igual: el umbral de 24 KB solo descarta los casos
+claramente perdidos. Ajústalo con los datos de `tlstest` (`idf_pre_hs_min` y
+`phase_idf_max[1]`).
+
 ### mbedTLS del firmware propio (0.7.1 → 0.7.2)
 
 | Opción | Valor | Efecto estimado en el handshake |

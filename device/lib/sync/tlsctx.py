@@ -2,19 +2,24 @@
 # a ssl.wrap_socket para firmwares viejos. Lo usan el modo envío (runner), la
 # prueba de TLS en vivo (tlstest) y el envío en vivo (live/post).
 #
-# 0.7.3: get() reutiliza UN contexto por CA (p. ej. script.google.com y su
-# redirección a script.googleusercontent.com comparten la CA "gts"): la CA se
-# analiza una sola vez por envío. drop() lo libera al terminar (en reposo no
-# queda nada de TLS en memoria).
-_ca_cache = {}
-_ctx_cache = {}
+# Memoria (0.7.4). El SSLContext vive en el montón de PYTHON (~2,2 KB: lleva
+# dentro la config de mbedTLS, la entropía y el DRBG); lo que mbedTLS reserva al
+# analizar la CA y en el handshake va al montón de ESP-IDF. Por eso:
+#   - el PEM NO se guarda: se lee, se analiza y se suelta (gts.pem son 2,7 KB);
+#   - gc.collect() justo antes de crear el contexto;
+#   - get() deja UN solo contexto vivo (pedir otra CA libera el anterior) y se
+#     reutiliza entre hosts de la misma CA (script.google.com y su redirección);
+#   - drop() lo libera al terminar el envío.
+import gc
+
+_ctx = None
+_key = None
 
 
 def ca(name):
-    if name not in _ca_cache:
-        with open("/certs/%s.pem" % name, "rb") as f:
-            _ca_cache[name] = f.read()
-    return _ca_cache[name]
+    """Lee el PEM (bytes). No se guarda: quien lo pide lo suelta tras usarlo."""
+    with open("/certs/%s.pem" % name, "rb") as f:
+        return f.read()
 
 
 def context(ca_name, verify):
@@ -23,28 +28,36 @@ def context(ca_name, verify):
 
     if not hasattr(ssl, "SSLContext"):
         return None
+    gc.collect()
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     if verify:
         ctx.verify_mode = ssl.CERT_REQUIRED
-        ctx.load_verify_locations(cadata=ca(ca_name))
+        pem = ca(ca_name)
+        ctx.load_verify_locations(cadata=pem)   # mbedTLS la copia a ESP-IDF
+        pem = None
+        gc.collect()
     else:
         ctx.verify_mode = ssl.CERT_NONE
     return ctx
 
 
 def get(ca_name, verify):
-    """El contexto de esa CA, creado una vez y reutilizado hasta drop()."""
+    """El contexto de esa CA: creado una vez y reutilizado hasta drop() o hasta
+    que se pida otra CA (entonces se libera el anterior antes de crear el nuevo)."""
+    global _ctx, _key
     k = (ca_name, bool(verify))
-    c = _ctx_cache.get(k)
-    if c is None:
-        c = _ctx_cache[k] = context(ca_name, verify)
-    return c
+    if _key != k or _ctx is None:
+        drop()
+        _ctx = context(ca_name, verify)
+        _key = k
+    return _ctx
 
 
 def drop():
-    """Libera los contextos y los PEM leídos."""
-    _ctx_cache.clear()
-    _ca_cache.clear()
+    """Libera el contexto (y con él la CA analizada en ESP-IDF)."""
+    global _ctx, _key
+    _ctx = _key = None
+    gc.collect()
 
 
 def wrap(sock, host, ca_name, verify):

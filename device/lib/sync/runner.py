@@ -134,8 +134,6 @@ def tls_head(host, ca, verify):
     r = {"host": host, "verify": verify}
     s = None
     try:
-        if verify:
-            tlsctx.ca(ca)            # el PEM se lee antes de medir la memoria
         addr, r["dns_tries"] = resolve(host)
         r.update(_mem())             # memoria justo antes del handshake
         t = time.ticks_ms()

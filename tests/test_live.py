@@ -65,14 +65,16 @@ class TestLive(unittest.TestCase):
         (config.SYNC_MODE, trigger.live_fails, trigger.live_busy, trigger.live_last,
          trigger._go, config.SYNC_ENABLED) = self.saved
 
-    def run_live(self, ok, reason="hourly", agg=None):
+    def run_live(self, ok, reason="hourly", agg=None, aborted=None):
         from sync import post
         res = {"ok": ok, "rows": 3, "bytes": 1234, "hops": [["script.google.c", 302, 900]]}
         if not ok:
             res["error"] = "OSError(12)"
+        if aborted:
+            res["error"] = res["aborted"] = aborted
 
-        async def fake_send(store, dry, quiet=None, watch=None):
-            self.calls.append((store, dry, quiet is not None, watch is not None))
+        async def fake_send(store, dry, quiet=None, watch=None, gate=False):
+            self.calls.append((store, dry, quiet is not None, watch is not None, gate))
             return dict(res)
         post.send = fake_send
         live = importlib.import_module("sync.live")
@@ -83,11 +85,11 @@ class TestLive(unittest.TestCase):
     def test_ok_result_fields(self):
         r = self.run_live(True)
         self.assertTrue(r["ok"])
-        for k in ("bytes", "ms", "idf_min", "gc_headroom_min", "gc_cap", "gc_live_max",
-                  "growths", "fails", "phase_gc"):
+        for k in ("bytes", "ms", "idf_min", "idf_pre_hs", "gc_headroom_min", "gc_cap",
+                  "gc_live_max", "gc_grew", "growths", "fails", "phase_gc"):
             self.assertIn(k, r)
         self.assertEqual(r["bytes"], 1234)
-        self.assertEqual(self.calls, [("S", config.SYNC_DRY_RUN, True, True)])
+        self.assertEqual(self.calls, [("S", config.SYNC_DRY_RUN, True, True, True)])
         self.assertEqual(trigger.live_fails, 0)
         self.assertFalse(trigger.live_busy)
         self.assertNotIn("sync.live", sys.modules)           # se descarga al terminar
@@ -104,6 +106,12 @@ class TestLive(unittest.TestCase):
         self.assertEqual(trigger.live_fails, 2)
         self.assertTrue(r["fallback"])
         self.assertEqual(self.went, [("live_fallback", {"ag": "AG"})])
+
+    def test_abort_goes_straight_to_fallback(self):
+        r = self.run_live(False, aborted="idf_pre_hs 20000 < 24576")
+        self.assertEqual(trigger.live_fails, 1)             # sin esperar al segundo
+        self.assertTrue(r["fallback"])
+        self.assertEqual(self.went, [("live_fallback", {"ag": None})])
 
     def test_mode_routes_trigger(self):
         config.SYNC_MODE = "reboot"
@@ -148,8 +156,30 @@ class TestMemwatch(unittest.TestCase):
         finally:
             gc.mem_alloc, gc.mem_free = orig
         self.assertEqual(r["phase_gc"], [1000, 6000, 0])
+        self.assertEqual(r["gc_grew"], 0)
+        self.assertEqual(r["idf_pre_hs_min"], None)
         self.assertEqual(r["gc_live_max"], 27000)
         self.assertEqual(r["gc_headroom_min"], 56000 - 27000)
+
+    def test_growth_detected(self):
+        from sync import memwatch
+        vals = {"a": 20000}
+        orig = gc.mem_alloc, gc.mem_free
+        gc.mem_alloc = lambda: vals["a"]
+        gc.mem_free = lambda: 56000 - vals["a"]
+        try:
+            w = memwatch.Watch()
+            vals["a"] = 56500                   # asignado > capacidad: creció
+            w.sample()
+            w.sample()                          # sigue crecido: no cuenta otra vez
+            vals["a"] = 30000
+            w.sample()
+            self.assertEqual(w.pre_handshake(), (0, 0))   # CPython: sin ESP-IDF
+        finally:
+            gc.mem_alloc, gc.mem_free = orig
+        r = w.result()
+        self.assertEqual(r["gc_grew"], 1)
+        self.assertEqual(r["idf_pre_hs_min"], 0)
 
 
 if __name__ == "__main__":

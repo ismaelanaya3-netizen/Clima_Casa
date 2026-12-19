@@ -24,7 +24,7 @@ if not hasattr(asyncio, "sleep_ms"):
 import config  # noqa: E402
 from storage import record  # noqa: E402
 from storage.store import Store  # noqa: E402
-from sync import post, tlsctx  # noqa: E402
+from sync import payload, post, tlsctx  # noqa: E402
 
 T0 = 1765065600
 N_BLE = sum(1 for c in config.CHANNELS if c[2] == "ble")
@@ -77,10 +77,10 @@ def _resp(status, headers=(), body=b""):
 
 class TestFormat(unittest.TestCase):
     def test_cols_and_row(self):
-        names, nb, nr = post.cols()
+        names, nb, nr = payload.cols()
         self.assertEqual(len(names), 2 * nb + nr)
         self.assertEqual(names[0], config.CHANNELS[0][0] + "_t")
-        r = json.loads(post.row(rec(T0), nb, nr))
+        r = json.loads(payload.row(rec(T0), nb, nr))
         self.assertEqual(r[:3], [T0, 27.84, 61.5])
         self.assertEqual(len(r), len(names) + 1)
         self.assertEqual(r[1 + 2 * nb], -1.25)            # negativo con 2 decimales
@@ -242,6 +242,8 @@ class TestSend(unittest.TestCase):
         r = asyncio.run(post.send(self.store, True))
         self.assertEqual(r["mode"], "head")
         self.assertEqual(len(r["hops"]), len(config.SYNC_TEST_HOSTS))
+        # agrupados por CA: un contexto por CA distinta, no uno por host
+        self.assertEqual(self.ctxs, len(set(c for _h, c in config.SYNC_TEST_HOSTS)))
         r = asyncio.run(post.send(self.store, False))
         self.assertFalse(r["ok"])
         self.assertIn("APPS_SCRIPT_URL", r["error"])
@@ -252,6 +254,64 @@ class TestSend(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertIn("hora", r["error"])
         self.assertEqual(self.log, [])
+
+
+class _Watch:
+    """memwatch falso: ESP-IDF antes del handshake y crecimientos a elección."""
+
+    def __init__(self, pre, grew=0):
+        self.pre, self.grew, self.checks = pre, grew, 0
+
+    def phase(self, i):
+        pass
+
+    def pre_handshake(self):
+        self.checks += 1
+        return self.pre, self.pre
+
+
+class TestGate(TestSend):
+    def test_low_idf_aborts_before_handshake(self):
+        self.reply = {"ok": True, "test": True}
+        w = _Watch(config.SYNC_LIVE_PRE_HS_MIN - 1)
+        r = asyncio.run(post.send(self.store, True, watch=w, gate=True))
+        self.assertFalse(r["ok"])
+        self.assertIn("idf_pre_hs", r["aborted"])
+        self.assertEqual([e for e in self.log if e[0] == "open"], [])   # sin intentarlo
+
+    def test_growth_aborts(self):
+        w = _Watch(10 ** 6, grew=1)
+        r = asyncio.run(post.send(self.store, True, watch=w, gate=True))
+        self.assertIn("creció", r["aborted"])
+        self.assertEqual(self.log, [])
+
+    def test_no_gate_measures_and_goes_on(self):
+        self.reply = {"ok": True, "test": True}
+        w = _Watch(1000, grew=1)
+        r = asyncio.run(post.send(self.store, True, watch=w, gate=False))
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(w.checks, 2)                       # antes de cada handshake
+        self.assertNotIn("aborted", r)
+
+
+class TestTlsctx(unittest.TestCase):
+    def test_one_context_no_pem_kept(self):
+        made = []
+        orig = tlsctx.context
+        tlsctx.context = lambda ca, v: made.append(ca) or object()
+        try:
+            tlsctx.drop()
+            a = tlsctx.get("gts", True)
+            self.assertIs(tlsctx.get("gts", True), a)
+            b = tlsctx.get("godaddy", True)
+            self.assertIsNot(a, b)
+            self.assertEqual(made, ["gts", "godaddy"])
+            self.assertIs(tlsctx.get("godaddy", True), b)
+            tlsctx.drop()
+            self.assertIsNone(tlsctx._ctx)
+        finally:
+            tlsctx.context = orig
+        self.assertFalse(hasattr(tlsctx, "_ca_cache"))
 
 
 if __name__ == "__main__":

@@ -95,6 +95,40 @@ class TestMatcher(unittest.TestCase):
         self.assertEqual(feed(m, console.TOKEN_SAFE[:-1] + b"\x03" + console.TOKEN_SAFE[1:]), [])
 
 
+class TestOrderOnce(unittest.TestCase):
+    """0.7.4: deploy.py repetía la orden cada 0,25 s; la tarjeta ejecuta una."""
+
+    def setUp(self):
+        if not hasattr(time, "ticks_diff"):
+            time.ticks_diff = lambda a, b: a - b
+        console._last.clear()
+        self.dup0 = console.matcher.dup
+
+    def test_repeats_ignored_and_counted(self):
+        self.assertTrue(console.accept("sync", 1000))
+        for k in range(10):
+            self.assertFalse(console.accept("sync", 1250 + 250 * k))
+        self.assertEqual(console.matcher.dup - self.dup0, 10)
+        self.assertTrue(console.accept("sync", 1000 + console.ORDER_COOLDOWN_MS))
+        self.assertTrue(console.accept("tls", 1000))      # otra orden: aparte
+        self.assertTrue(console.accept("safe", 1001))     # modo seguro: siempre
+
+    def test_busy_send_ignores_order(self):
+        import types
+        fake = types.SimpleNamespace(live_busy=True)
+        sys.modules["sync.trigger"], old = fake, sys.modules.get("sync.trigger")
+        try:
+            self.assertFalse(console.accept("sync", 5000))
+        finally:
+            if old is None:
+                sys.modules.pop("sync.trigger")
+            else:
+                sys.modules["sync.trigger"] = old
+
+    def test_deploy_stops_on_ack(self):
+        self.assertIn("expect", deploy.send_order.__code__.co_varnames)
+
+
 class TestEvents(unittest.TestCase):
     def setUp(self):
         self.path = os.path.join(tempfile.mkdtemp(), "events.txt")

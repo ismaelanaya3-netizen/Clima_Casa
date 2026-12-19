@@ -197,7 +197,7 @@ def send_order(port, token, expect, timeout_s=20):
                 print("  · la tarjeta arrancó durante la orden%s" % (
                       " (" + seen[i:i + 30].split(b",")[0].decode("ascii", "replace") + ")"
                       if i >= 0 else ""))
-            if expect in seen:
+            if any(e in seen for e in (expect if isinstance(expect, tuple) else (expect,))):
                 return "ok"
             if b">>> " in seen and time.time() - t0 > 1.5:
                 return "repl"
@@ -356,7 +356,9 @@ def main():
         leave_safe(a.port)
     elif a.action == "sync":
         print("→ orden de envío (SYNC_MODE \"live\": en vivo; \"reboot\": reinicio en modo envío)…")
-        if send_order(a.port, TOKEN_SYNC, b"clima-casa:") != "ok":
+        # 0.7.4: la tarjeta confirma "[console] orden sync aceptada" y deja de
+        # repetirse; con firmware anterior basta el arranque (modo por reinicio)
+        if send_order(a.port, TOKEN_SYNC, (b"orden sync aceptada", b"clima-casa:")) != "ok":
             mpremote(a.port, "exec", "--no-follow", SYNC_CODE, check=False, quiet=True)
             time.sleep(1)
         print("Monitor serial; Ctrl-] para salir. En vivo: línea \"[sync] en vivo …\". Por"

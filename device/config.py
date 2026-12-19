@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.7.3-mpy"
+FW_VERSION = "0.7.4-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -233,6 +233,10 @@ SYNC_LIVE_FAILS_MAX = 2     # fallos seguidos antes del respaldo por reinicio
 SYNC_LIVE_BATCH = 72        # registros por envío (6 h); el resto, en el siguiente
 SYNC_LIVE_CHUNK_B = 512     # búfer fijo de escritura (cuerpo por partes)
 SYNC_LIVE_RESP_B = 2048     # búfer fijo de la respuesta (readinto)
+# 0.7.4: justo antes de cada handshake en vivo, si ESP-IDF libre < esto o el
+# montón de Python ya creció, el envío se aborta sin intentarlo y pasa directo al
+# respaldo por reinicio. tlstest exige este mínimo en su criterio (idf_pre_hs_min).
+SYNC_LIVE_PRE_HS_MIN = 24576
 SYNC_TEST_HOSTS = (         # (host, archivo de CA raíz en /certs sin .pem)
     ("script.google.com", "gts"),
     ("script.googleusercontent.com", "gts"),

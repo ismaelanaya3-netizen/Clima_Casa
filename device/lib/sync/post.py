@@ -1,4 +1,4 @@
-# post.py — Envío a Apps Script (commit C, 0.7.3): el protocolo, sin política.
+# post.py — Envío a Apps Script (commit C, 0.7.3; 0.7.4): el protocolo, sin política.
 # Lo usan el envío en vivo (sync/live.py, modo normal con BLE y web) y el modo
 # envío por reinicio (sync/runner.py con SYNC_DRY_RUN = False).
 #
@@ -15,8 +15,14 @@
 #     bytearray fijo de config.SYNC_LIVE_CHUNK_B; nunca está entero en RAM;
 #   - la respuesta se lee con readinto() en un bytearray fijo de
 #     config.SYNC_LIVE_RESP_B (lo que no cabe se descarta: solo importan las
-#     cabeceras del 302 y el JSON corto del 200);
-#   - quiet (web 503, BLE en pausa) solo durante cada handshake, si se pasa.
+#     cabeceras del 302 y el JSON corto del 200); desde 0.7.4 se reserva DESPUÉS
+#     del primer handshake (no ocupa Python durante él);
+#   - un solo contexto TLS por envío (tlsctx.get), sin PEM retenido;
+#   - quiet (web 503, BLE en pausa) solo durante cada handshake, si se pasa;
+#   - gate (envío en vivo, 0.7.4): justo antes de cada handshake se mide ESP-IDF
+#     (idf_pre_hs); si es < config.SYNC_LIVE_PRE_HS_MIN o el montón de Python ya
+#     creció, se aborta SIN intentarlo (res["aborted"]) y live.py pasa directo al
+#     respaldo por reinicio.
 # Sin datos reales (dry=True): POST {"token": …, "test": true}, que Code.gs
 # valida sin escribir. Sin APPS_SCRIPT_URL en secrets.py, HEAD / a los hosts de
 # config.SYNC_TEST_HOSTS (solo prueba TLS).
@@ -58,63 +64,6 @@ def split_url(url):
 def host_ok(host):
     """La redirección solo puede ir a Google (misma CA, y el token no sale de ahí)."""
     return host in _HOSTS or host.endswith(".googleusercontent.com")
-
-
-# ---------------------------------------------------------------- cuerpo JSON
-
-def cols():
-    ble = [c[0] for c in config.CHANNELS if c[2] == "ble"]
-    rtd = [c[0] for c in config.CHANNELS if c[2] == "rtd"]
-    out = []
-    for c in ble:
-        out.append(c + "_t")
-        out.append(c + "_h")
-    for c in rtd:
-        out.append(c + "_t")
-    return out, len(ble), len(rtd)
-
-
-def _c100(v):
-    if v is None:
-        return "null"
-    s = "-" if v < 0 else ""
-    v = -v if v < 0 else v
-    return "%s%d.%02d" % (s, v // 100, v % 100)
-
-
-def _p100(v):
-    return "null" if v is None else "%d.%d" % (v // 100, (v % 100) // 10)
-
-
-def row(buf, n_ble, n_rtd):
-    """Registro binario → '[ts,T,H,…,T]' (str), como lo espera Code.gs."""
-    from storage import record
-
-    ts, tb, hb, tr = record.unpack(buf, n_ble, n_rtd)
-    parts = [str(ts)]
-    for i in range(n_ble):
-        parts.append(_c100(tb[i]))
-        parts.append(_p100(hb[i]))
-    for v in tr:
-        parts.append(_c100(v))
-    return "[" + ",".join(parts) + "]"
-
-
-def head(tok, names):
-    return '{"token":%s,"device":"clima-casa","fw":%s,"cols":%s,"rows":[' % (
-        json.dumps(tok), json.dumps(config.FW_VERSION), json.dumps(names))
-
-
-def scan(store, cursor, limit, n_ble, n_rtd):
-    """1.ª pasada: → (filas, bytes de las filas con sus comas, ts del último)."""
-    from storage import record
-
-    n = size = last = 0
-    for r in store.iter_after(cursor, limit):
-        size += len(row(r, n_ble, n_rtd)) + (1 if n else 0)
-        last = record.ts_of(r)
-        n += 1
-    return n, size, last
 
 
 # ---------------------------------------------------------------- HTTP
@@ -215,28 +164,66 @@ async def resolve(host):
             await asyncio.sleep_ms(config.SYNC_DNS_RETRY_MS)
 
 
-async def hop(ctx, host, method, path, buf, body=None, quiet=None, watch=None):
-    """Una petición HTTP/1.0 por TLS. body: None o (largo, async fn(out)).
+class Abort(Exception):
+    """El envío no se intenta: no hay memoria para un handshake (0.7.4)."""
+
+
+class Conn:
+    """Lo que comparten los saltos de UN envío: el contexto TLS (uno, creado una
+    vez), el búfer fijo de respuesta (se reserva tras el primer handshake),
+    quiet, la medición y el control previo al handshake (gate)."""
+
+    def __init__(self, quiet=None, watch=None, gate=False):
+        self.quiet, self.watch, self.gate = quiet, watch, gate
+        self.ctx = None
+        self._buf = None
+
+    def buf(self):
+        if self._buf is None:
+            self._buf = bytearray(config.SYNC_LIVE_RESP_B)
+        return self._buf
+
+    def check(self, host):
+        """Justo antes del handshake: mide ESP-IDF (idf_pre_hs) y, con gate,
+        aborta SIN intentarlo si no alcanza o si el montón de Python ya creció."""
+        w = self.watch
+        if w is None:
+            return
+        f, _b = w.pre_handshake()
+        if not self.gate:
+            return
+        if w.grew:
+            raise Abort("el montón de Python creció (%d) antes de %s" % (w.grew, host[:24]))
+        if f < config.SYNC_LIVE_PRE_HS_MIN:
+            raise Abort("idf_pre_hs %d < %d antes de %s" % (f, config.SYNC_LIVE_PRE_HS_MIN,
+                                                           host[:24]))
+
+
+async def hop(c, host, method, path, body=None):
+    """Una petición HTTP/1.0 por TLS con c.ctx. body: None o (largo, async fn(out)).
     → (estado, Location, cuerpo, bytes enviados, ms)."""
     t = time.ticks_ms()
     await resolve(host)
     r = w = None
     began = False
     try:
-        if quiet is not None:
-            await quiet.begin()
+        if c.quiet is not None:
+            await c.quiet.begin()
             began = True
-        if watch is not None:
-            watch.phase(1)               # conexión + handshake
-        r, w = await asyncio.open_connection(host, PORT, ssl=ctx or True, server_hostname=host)
+        if c.watch is not None:
+            c.watch.phase(1)             # conexión + handshake
+        c.check(host)
+        r, w = await asyncio.open_connection(host, PORT, ssl=c.ctx or True,
+                                             server_hostname=host)
         first = ("%s %s HTTP/1.0\r\nHost: %s\r\n" % (method, path, host)).encode()
         w.write(first)
         await w.drain()                  # aquí corre el handshake
         if began:
-            quiet.end()                  # el resto ya no necesita silencio
+            c.quiet.end()                # el resto ya no necesita silencio
             began = False
-        if watch is not None:
-            watch.phase(2)               # petición + respuesta
+        if c.watch is not None:
+            c.watch.phase(2)             # petición + respuesta
+        buf = c.buf()
         out = Out(w, buf)
         if body is None:
             await out.put("Connection: close\r\n\r\n")
@@ -251,7 +238,7 @@ async def hop(ctx, host, method, path, buf, body=None, quiet=None, watch=None):
         return status, loc, data, sent, time.ticks_diff(time.ticks_ms(), t)
     finally:
         if began:
-            quiet.end()
+            c.quiet.end()
         if w is not None:
             try:
                 w.close()
@@ -260,18 +247,17 @@ async def hop(ctx, host, method, path, buf, body=None, quiet=None, watch=None):
                 pass
 
 
-async def _apps(ctx, url, length, write, buf, quiet, watch, res):
-    """POST + redirección → dict JSON de Code.gs."""
+async def _apps(c, url, length, write, res):
+    """POST + redirección (mismo contexto) → dict JSON de Code.gs."""
     host, path = split_url(url)
-    st, loc, data, sent, ms = await hop(ctx, host, "POST", path, buf, (length, write),
-                                        quiet, watch)
+    st, loc, data, sent, ms = await hop(c, host, "POST", path, (length, write))
     res["bytes"] += sent
     res["hops"].append([host[:16], st, ms])
     if st in (301, 302, 303, 307, 308) and loc:
         host, path = split_url(loc)
         if not host_ok(host):
             raise ValueError("redirección a %s" % host[:32])
-        st, loc, data, sent, ms = await hop(ctx, host, "GET", path, buf, None, quiet, watch)
+        st, loc, data, sent, ms = await hop(c, host, "GET", path)
         res["bytes"] += sent
         res["hops"].append([host[:16], st, ms])
     if st != 200:
@@ -279,12 +265,20 @@ async def _apps(ctx, url, length, write, buf, quiet, watch, res):
     return json.loads(data)
 
 
-async def send(store, dry, quiet=None, watch=None):
-    """Un lote (o la prueba sin datos). → dict de resultado; nunca lanza."""
+def _ctx(c, ca, verify):
+    """Contexto de la CA (fase 0 medida). tlsctx.get lo crea una sola vez."""
+    if c.watch is not None:
+        c.watch.phase(0)                 # contexto + CA
+    c.ctx = tlsctx.get(ca, verify)
+
+
+async def send(store, dry, quiet=None, watch=None, gate=False):
+    """Un lote (o la prueba sin datos). → dict de resultado; nunca lanza.
+    gate=True (envío en vivo): sin memoria para el handshake → res["aborted"]."""
     t = time.ticks_ms()
     res = {"ok": False, "dry": dry, "rows": 0, "bytes": 0, "hops": []}
     verify = config.SYNC_TLS_VERIFY
-    buf = bytearray(config.SYNC_LIVE_RESP_B)
+    c = Conn(quiet, watch, gate)
     try:
         if verify and not timeutil.now_unix():
             raise ValueError("sin hora válida")  # no se valida un certificado sin hora
@@ -293,19 +287,15 @@ async def send(store, dry, quiet=None, watch=None):
             if not dry:
                 raise ValueError("falta APPS_SCRIPT_URL / APPS_SCRIPT_TOKEN en secrets.py")
             res["mode"] = "head"         # sin Apps Script: solo prueba TLS
-            for host, ca in config.SYNC_TEST_HOSTS:
-                if watch is not None:
-                    watch.phase(0)
-                ctx = tlsctx.get(ca, verify)
-                st, _l, _d, sent, ms = await hop(ctx, host, "HEAD", "/", buf, None, quiet,
-                                                 watch)
+            # agrupados por CA: un contexto por CA, el anterior se libera antes
+            for host, ca in sorted(config.SYNC_TEST_HOSTS, key=lambda h: h[1]):
+                _ctx(c, ca, verify)
+                st, _l, _d, sent, ms = await hop(c, host, "HEAD", "/")
                 res["bytes"] += sent
                 res["hops"].append([host[:16], st, ms])
             res["ok"] = True
             return res
-        if watch is not None:
-            watch.phase(0)               # contexto + CA (uno para POST y redirección)
-        ctx = tlsctx.get(CA, verify)
+        _ctx(c, CA, verify)              # uno para el POST y su redirección
         if dry:
             res["mode"] = "test"
             b = json.dumps({"token": tok, "test": True})
@@ -313,12 +303,14 @@ async def send(store, dry, quiet=None, watch=None):
             async def write(out):
                 await out.put(b)
 
-            j = await _apps(ctx, url, len(b), write, buf, quiet, watch, res)
+            j = await _apps(c, url, len(b), write, res)
             res["ok"] = bool(j.get("ok") and j.get("test"))
             if not res["ok"]:
                 res["error"] = "apps: %s" % str(j.get("error"))[:40]
             return res
         res["mode"] = "data"
+        from sync.payload import cols, head, row, scan
+
         names, n_ble, n_rtd = cols()
         cur = store.cursor()
         n, size, last = scan(store, cur, config.SYNC_LIVE_BATCH, n_ble, n_rtd)
@@ -339,7 +331,7 @@ async def send(store, dry, quiet=None, watch=None):
                 raise ValueError("lote cambió: %d de %d filas" % (k, n))
             await out.put("]}")
 
-        j = await _apps(ctx, url, length, write, buf, quiet, watch, res)
+        j = await _apps(c, url, length, write, res)
         res["written"], res["skipped"] = j.get("written"), j.get("skipped")
         if not j.get("ok"):
             res["error"] = "apps: %s" % str(j.get("error"))[:40]
@@ -350,8 +342,11 @@ async def send(store, dry, quiet=None, watch=None):
             store.set_cursor(last)
             res["ok"] = True
             res["last_ts"] = last
+    except Abort as e:
+        res["aborted"] = res["error"] = str(e)
     except Exception as e:  # noqa: BLE001 — OSError(12) sin memoria, ValueError, timeout…
         res["error"] = repr(e)[:80]
     finally:
+        c.ctx = None
         res["ms"] = time.ticks_diff(time.ticks_ms(), t)
     return res

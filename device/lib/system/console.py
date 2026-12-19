@@ -12,6 +12,10 @@
 #   TOKEN_SAFE → crea /safemode y reinicia (modo seguro)
 #   TOKEN_SYNC → un envío: en vivo o reiniciando en modo envío (SYNC_MODE)
 #   TOKEN_TLS  → prueba de TLS en vivo sin reiniciar (sync/tlstest.py)
+# 0.7.4: al aceptar una orden imprime "[console] orden <x> aceptada" (deploy.py
+# deja de repetirla al verla). Las repeticiones de sync/tls mientras hay un envío
+# en vivo o tlstest en curso, o durante ORDER_COOLDOWN_MS, se ignoran: solo suman
+# console.dup (sin evento ni tarea por cada una).
 # Son cadenas de 17 bytes concretas: el ruido no las forma por azar. Empiezan
 # con "#" para que en el REPL (si la tarjeta ya está en modo seguro) sean un
 # comentario inofensivo.
@@ -19,6 +23,8 @@ TOKEN_SAFE = b"#clima:safe:9d4e#"
 TOKEN_SYNC = b"#clima:sync:9d4e#"
 TOKEN_TLS = b"#clima:tlst:9d4e#"
 PER_TICK = 32          # bytes leídos cada 100 ms como mucho (el resto se pierde)
+ORDER_COOLDOWN_MS = 30000
+_last = {}             # orden → ticks_ms de la última aceptada
 
 
 class Matcher:
@@ -27,6 +33,7 @@ class Matcher:
         self.idx = [0] * len(tokens)
         self.rx = 0
         self.ctrl_c = 0
+        self.dup = 0           # órdenes repetidas ignoradas
 
     def byte(self, b):
         """Procesa un byte; devuelve "safe", "sync", "tls" o None."""
@@ -72,11 +79,38 @@ matcher = Matcher()
 
 
 def stats():
-    return {"rx": matcher.rx, "ctrl_c": matcher.ctrl_c}
+    return {"rx": matcher.rx, "ctrl_c": matcher.ctrl_c, "dup": matcher.dup}
+
+
+def _busy():
+    import sys
+
+    t = sys.modules.get("sync.trigger")
+    s = sys.modules.get("sync.tlstest")
+    return bool((t is not None and t.live_busy) or (s is not None and s.running))
+
+
+def accept(what, now_ms):
+    """¿Se ejecuta esta orden? Las repetidas (envío en curso o dentro del plazo)
+    solo cuentan en matcher.dup."""
+    if what in ("sync", "tls"):
+        import time
+
+        t = _last.get(what)
+        if _busy() or (t is not None and time.ticks_diff(now_ms, t) < ORDER_COOLDOWN_MS):
+            matcher.dup += 1
+            return False
+        _last[what] = now_ms
+    print("[console] orden %s aceptada" % what)
+    return True
 
 
 def act(what):
     """Ejecuta una orden recibida por la UART (safe y sync por reinicio no retornan)."""
+    import time
+
+    if not accept(what, time.ticks_ms()):
+        return
     from core.lazy import event
     from system import health
 
