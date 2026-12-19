@@ -42,7 +42,7 @@ MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rt
 # Bajo demanda: se cargan al usarlos y se descargan (core.lazy) — no cuentan en reposo.
 LAZY = ("system.events", "system.bootinfo", "system.bootview", "core.settings", "core.history", "rtd.setup",
         "web.api_status", "appboot", "ble.capture", "sync.tlsctx", "sync.tlstest", "sync.runner",
-        "system.degraded", "sync.quiet", "sync.memwatch", "sync.post", "sync.payload", "sync.live")
+        "system.degraded", "sync.quiet", "sync.memwatch", "sync.post", "sync.payload", "sync.httpresp", "sync.live")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))
@@ -199,6 +199,9 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900):
           % (r.get("ms_avg"), r["ms_max"], r["http_served"], r.get("http_held"),
              r.get("growths")))
     print("    criterio (%s): %s" % (r["criterion"], "PASA ✓" if r["pass"] else "NO PASA ✗"))
+    if "idf_ok" in r:
+        print("    ESP-IDF (aparte, para calibrar el gate): %s" % ("ok" if r["idf_ok"] else
+                                                                  "por debajo"))
     if not r["http_served"]:
         print("    ⚠ ninguna petición web durante la prueba: repítela con --load o con el"
               " dashboard abierto para medir el peor caso.")

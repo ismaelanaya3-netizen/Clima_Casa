@@ -12,17 +12,19 @@
 # Memoria (lo que pide el envío en vivo):
 #   - el cuerpo se manda POR PARTES: el lote se recorre dos veces desde la flash
 #     (Store.iter_after), una para el Content-Length y otra para mandarlo, por un
-#     bytearray fijo de config.SYNC_LIVE_CHUNK_B; nunca está entero en RAM;
+#     bytearray fijo (el de la respuesta); nunca está entero en RAM;
 #   - la respuesta se lee con readinto() en un bytearray fijo de
-#     config.SYNC_LIVE_RESP_B (lo que no cabe se descarta: solo importan las
-#     cabeceras del 302 y el JSON corto del 200); desde 0.7.4 se reserva DESPUÉS
-#     del primer handshake (no ocupa Python durante él);
+#     config.SYNC_LIVE_RESP_B y la analiza sync/httpresp.py sin crear cadenas
+#     (estado y Location en búferes fijos; 0.7.5); se reserva DESPUÉS del primer
+#     handshake (no ocupa Python durante él); el cuerpo sale por el mismo búfer;
 #   - un solo contexto TLS por envío (tlsctx.get), sin PEM retenido;
-#   - quiet (web 503, BLE en pausa) solo durante cada handshake, si se pasa;
+#   - quiet (web 503, BLE en pausa) durante TODO el envío (0.7.5): desde la
+#     primera conexión hasta el final de la última respuesta;
 #   - gate (envío en vivo, 0.7.4): justo antes de cada handshake se mide ESP-IDF
-#     (idf_pre_hs); si es < config.SYNC_LIVE_PRE_HS_MIN o el montón de Python ya
-#     creció, se aborta SIN intentarlo (res["aborted"]) y live.py pasa directo al
-#     respaldo por reinicio.
+#     (idf_pre_hs); si es < config.SYNC_LIVE_PRE_HS_MIN, el bloque mayor <
+#     SYNC_LIVE_PRE_HS_BIG_MIN o el montón de Python ya creció, se aborta SIN
+#     intentarlo (res["aborted"], no es error) y live.py manda esa misma ventana
+#     por el modo por reinicio.
 # Sin datos reales (dry=True): POST {"token": …, "test": true}, que Code.gs
 # valida sin escribir. Sin APPS_SCRIPT_URL en secrets.py, HEAD / a los hosts de
 # config.SYNC_TEST_HOSTS (solo prueba TLS).
@@ -95,59 +97,6 @@ class Out:
             self.n = 0
 
 
-async def read_resp(r, buf):
-    """Lee la respuesta con readinto() en buf hasta EOF o hasta llenarlo → bytes leídos."""
-    mv = memoryview(buf)
-    n = 0
-    while n < len(buf):
-        try:
-            k = await r.readinto(mv[n:])
-        except OSError:
-            if n:
-                break                    # cierre brusco tras la respuesta: vale lo leído
-            raise
-        if k is None:
-            continue
-        if not k:
-            break
-        n += k
-    return n
-
-
-def _dechunk(b):
-    out = b""
-    while b:
-        i = b.find(b"\r\n")
-        if i < 0:
-            break
-        size = int(b[:i].decode().split(";")[0], 16)
-        if not size:
-            break
-        out += b[i + 2:i + 2 + size]
-        b = b[i + 4 + size:]
-    return out
-
-
-def parse(data):
-    """bytes de la respuesta → (estado, Location o None, cuerpo bytes)."""
-    end = data.find(b"\r\n\r\n")
-    if not data.startswith(b"HTTP/") or end < 0:
-        raise ValueError("respuesta: %r" % data[:40])
-    hd = data[:end].decode()
-    status = int(hd[9:12])
-    loc = None
-    chunked = False
-    for line in hd.split("\r\n")[1:]:
-        k, _, v = line.partition(":")
-        k = k.strip().lower()
-        if k == "location":
-            loc = v.strip()
-        elif k == "transfer-encoding" and "chunked" in v.lower():
-            chunked = True
-    body = data[end + 4:]
-    return status, loc, (_dechunk(body) if chunked else body)
-
-
 async def resolve(host):
     """DNS con reintentos (OSError(-202) = EAI_FAIL de lwIP). open_connection
     resuelve otra vez, pero ya de la caché de lwIP."""
@@ -176,12 +125,31 @@ class Conn:
     def __init__(self, quiet=None, watch=None, gate=False):
         self.quiet, self.watch, self.gate = quiet, watch, gate
         self.ctx = None
-        self._buf = None
+        self.held = False
+        self._buf = self._resp = None
 
-    def buf(self):
+    async def hold(self):
+        """quiet desde la PRIMERA conexión hasta el final de la última respuesta
+        (0.7.5): la web no atiende nada durante todo el envío."""
+        if self.quiet is not None and not self.held:
+            await self.quiet.begin()
+            self.held = True
+
+    def release(self):
+        if self.held:
+            self.quiet.end()
+            self.held = False
+
+    def bufs(self):
+        """(búfer de lectura/escritura, httpresp.Resp): fijos, reservados tras el
+        primer handshake y reutilizados en los saltos siguientes."""
         if self._buf is None:
+            from sync import httpresp
+
             self._buf = bytearray(config.SYNC_LIVE_RESP_B)
-        return self._buf
+            self._resp = httpresp.Resp()
+        self._resp.reset()
+        return self._buf, self._resp
 
     def check(self, host):
         """Justo antes del handshake: mide ESP-IDF (idf_pre_hs) y, con gate,
@@ -189,27 +157,24 @@ class Conn:
         w = self.watch
         if w is None:
             return
-        f, _b = w.pre_handshake()
+        f, b = w.pre_handshake()
         if not self.gate:
             return
-        if w.grew:
-            raise Abort("el montón de Python creció (%d) antes de %s" % (w.grew, host[:24]))
-        if f < config.SYNC_LIVE_PRE_HS_MIN:
-            raise Abort("idf_pre_hs %d < %d antes de %s" % (f, config.SYNC_LIVE_PRE_HS_MIN,
-                                                           host[:24]))
+        if w.grown():
+            raise Abort("el montón de Python creció (%d) antes de %s" % (w.grown(), host[:24]))
+        if f < config.SYNC_LIVE_PRE_HS_MIN or b < config.SYNC_LIVE_PRE_HS_BIG_MIN:
+            raise Abort("idf_pre_hs %d (bloque %d) < %d (%d) antes de %s" % (
+                f, b, config.SYNC_LIVE_PRE_HS_MIN, config.SYNC_LIVE_PRE_HS_BIG_MIN, host[:24]))
 
 
 async def hop(c, host, method, path, body=None):
     """Una petición HTTP/1.0 por TLS con c.ctx. body: None o (largo, async fn(out)).
-    → (estado, Location, cuerpo, bytes enviados, ms)."""
+    → (estado, httpresp.Resp, bytes enviados, ms)."""
     t = time.ticks_ms()
     await resolve(host)
     r = w = None
-    began = False
     try:
-        if c.quiet is not None:
-            await c.quiet.begin()
-            began = True
+        await c.hold()
         if c.watch is not None:
             c.watch.phase(1)             # conexión + handshake
         c.check(host)
@@ -218,12 +183,9 @@ async def hop(c, host, method, path, body=None):
         first = ("%s %s HTTP/1.0\r\nHost: %s\r\n" % (method, path, host)).encode()
         w.write(first)
         await w.drain()                  # aquí corre el handshake
-        if began:
-            c.quiet.end()                # el resto ya no necesita silencio
-            began = False
         if c.watch is not None:
             c.watch.phase(2)             # petición + respuesta
-        buf = c.buf()
+        buf, resp = c.bufs()
         out = Out(w, buf)
         if body is None:
             await out.put("Connection: close\r\n\r\n")
@@ -233,12 +195,11 @@ async def hop(c, host, method, path, body=None):
             await body[1](out)
         await out.flush()
         sent = len(first) + out.sent
-        n = await read_resp(r, buf)
-        status, loc, data = parse(bytes(memoryview(buf)[:n]))
-        return status, loc, data, sent, time.ticks_diff(time.ticks_ms(), t)
+        from sync import httpresp
+
+        await httpresp.read(r, buf, resp)
+        return resp.status, resp, sent, time.ticks_diff(time.ticks_ms(), t)
     finally:
-        if began:
-            c.quiet.end()
         if w is not None:
             try:
                 w.close()
@@ -250,19 +211,21 @@ async def hop(c, host, method, path, body=None):
 async def _apps(c, url, length, write, res):
     """POST + redirección (mismo contexto) → dict JSON de Code.gs."""
     host, path = split_url(url)
-    st, loc, data, sent, ms = await hop(c, host, "POST", path, (length, write))
+    st, resp, sent, ms = await hop(c, host, "POST", path, (length, write))
     res["bytes"] += sent
     res["hops"].append([host[:16], st, ms])
-    if st in (301, 302, 303, 307, 308) and loc:
+    loc = resp.location() if st in (301, 302, 303, 307, 308) else None
+    if loc:
         host, path = split_url(loc)
+        loc = None
         if not host_ok(host):
             raise ValueError("redirección a %s" % host[:32])
-        st, loc, data, sent, ms = await hop(c, host, "GET", path)
+        st, resp, sent, ms = await hop(c, host, "GET", path)
         res["bytes"] += sent
         res["hops"].append([host[:16], st, ms])
     if st != 200:
         raise ValueError("HTTP %d" % st)
-    return json.loads(data)
+    return json.loads(resp.data())
 
 
 def _ctx(c, ca, verify):
@@ -290,7 +253,7 @@ async def send(store, dry, quiet=None, watch=None, gate=False):
             # agrupados por CA: un contexto por CA, el anterior se libera antes
             for host, ca in sorted(config.SYNC_TEST_HOSTS, key=lambda h: h[1]):
                 _ctx(c, ca, verify)
-                st, _l, _d, sent, ms = await hop(c, host, "HEAD", "/")
+                st, _r, sent, ms = await hop(c, host, "HEAD", "/")
                 res["bytes"] += sent
                 res["hops"].append([host[:16], st, ms])
             res["ok"] = True
@@ -343,10 +306,17 @@ async def send(store, dry, quiet=None, watch=None, gate=False):
             res["ok"] = True
             res["last_ts"] = last
     except Abort as e:
-        res["aborted"] = res["error"] = str(e)
+        res["aborted"] = str(e)          # no es un error: no se intentó (gate)
     except Exception as e:  # noqa: BLE001 — OSError(12) sin memoria, ValueError, timeout…
         res["error"] = repr(e)[:80]
+        w = watch
+        # Un fallo TLS con el montón crecido o ESP-IDF casi agotado es de MEMORIA,
+        # aunque mbedTLS diga "certificate is not correctly signed" (0.7.5).
+        if w is not None and (w.grown() or w.idf_min < config.SYNC_MEM_FAIL_IDF):
+            res["mem"] = True
+            res["error"] = "mem: " + res["error"][:72]
     finally:
+        c.release()                      # la web vuelve a atender
         c.ctx = None
         res["ms"] = time.ticks_diff(time.ticks_ms(), t)
     return res

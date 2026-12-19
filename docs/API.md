@@ -127,6 +127,16 @@ está bajo `HTTP_IDF_FLOOR` (5 KB) se esperan los ACK (hasta `HTTP_IDF_WAIT_MS`,
 antes del siguiente. **Clientes propios (Roku, scripts): reintentar ante 503** y no
 abrir conexiones en paralelo.
 
+**503 de sincronización (desde 0.7.5).** Durante un envío en vivo (`SYNC_MODE =
+"live"`, ~7–10 s, también durante `tlstest`) TODA petición recibe `503` con
+`Retry-After: 10`, `X-Clima-Sync: 1` y, en `/api/*`, el cuerpo
+`{"error":"sincronizando","sync":true}`. No es una falla: el cliente debe
+**conservar los últimos valores**, como mucho mostrar «sincronizando…», y volver a
+pedir una sola vez pasado `Retry-After`, sin reintentos seguidos. El dashboard lo
+hace así; el canal Roku «Clima TV» debe hacer lo mismo con `/api/latest` (si hoy
+muestra error o tarjetas vacías ante un 503, hay que ajustarlo en su código). El
+503 por otra respuesta en curso sigue con `Retry-After: 1` y `X-Clima-Sync: 0`.
+
 `/api/status` → `mem`: `gc_free` / `gc_min_free` (montón de Python, actual y
 mínimo desde el arranque; en la 1.23 `gc_free` incluye el bloque de ESP-IDF al que
 el montón podría crecer), `gc_real_free_est` (libre REAL: `gc_free` − `idf_largest`;
@@ -256,7 +266,12 @@ URL de Apps Script), `ok`, `error`, `rows`, `bytes` (enviados, cabeceras incluid
 `fallback` (`true` si tras este fallo se reinició en modo envío). Desde 0.7.4: `idf_pre_hs` (mínimo de ESP-IDF libre justo
 antes de un handshake), `gc_grew` y `aborted` (motivo, si el envío se abortó sin
 intentar el handshake: entonces `fallback` = `true` al primer intento).
-`console` añade `dup` (órdenes repetidas ignoradas). Con
+`console` añade `dup` (órdenes repetidas ignoradas). Desde 0.7.5: `gated` (`true` si el gate no dejó
+intentarlo: esa ventana salió por el modo por reinicio con `sr=live_gate`, sin
+error ni fallo contado; `aborted` dice por qué) y `mem` (`true` si el fallo fue
+de memoria: montón crecido o ESP-IDF < `SYNC_MEM_FAIL_IDF`; `error` empieza por
+`mem: `). `tlstest`: `pass` = N/N, margen vivo ≥ 6 144 B y 0 crecimientos reales;
+`idf_ok` aparte; `errors` cuenta `MEM` para los fallos de memoria. Con
 `SYNC_DRY_RUN = False`, un paso del modo envío por reinicio es `apps_script` con
 `post` = el mismo resultado.
 

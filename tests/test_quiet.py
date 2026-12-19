@@ -41,12 +41,14 @@ class TestQuiet(unittest.TestCase):
         server.hold = False
         scanner._ble, scanner._paused, scanner._scanning = self.saved
 
-    def test_hold_gives_503_retry_5_not_counted(self):
+    def test_hold_gives_sync_503_not_counted(self):
         r0, h0 = server.rejected, server.held
         server.hold = True
         w = asyncio.run(_get("/api/small"))
         self.assertTrue(w.out.startswith(b"HTTP/1.0 503"))
-        self.assertIn(b"Retry-After: 5", w.out)
+        self.assertIn(b"Retry-After: 10", w.out)
+        self.assertIn(b"X-Clima-Sync: 1", w.out)            # el dashboard conserva lo último
+        self.assertIn(b'"sync":true', w.out)
         self.assertEqual((server.rejected - r0, server.held - h0), (0, 1))
         self.assertEqual(server.stats()["held"], server.held)
         server.hold = False

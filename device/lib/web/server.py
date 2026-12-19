@@ -9,7 +9,7 @@
 #   BLE activo quedan ~10 KB libres. Por eso:
 #     · UNA respuesta a la vez (config.HTTP_MAX_CONN); otra petición recibe 503 +
 #       Retry-After (el dashboard reintenta; una página, un HTML que se recarga).
-#       Durante un envío TLS (hold) todo recibe 503 con Retry-After: 5;
+#       Envío TLS (hold): 503 con Retry-After: 10 y X-Clima-Sync: 1;
 #     · FRENO POR MEMORIA: un trozo (config.HTTP_CHUNK) solo se escribe si el
 #       ESP-IDF libre alcanza HTTP_IDF_FLOOR + 2 × trozo (el dato en lwIP más su
 #       copia en el búfer de WiFi). Si no, se espera a que los ACK devuelvan
@@ -19,24 +19,20 @@
 #       Si al empezar no hay memoria, 503 (el dashboard reintenta).
 #     · PLAZOS: petición en HTTP_TIMEOUT_S; respuesta completa en
 #       HTTP_RESPONSE_MAX_S (asyncio.wait_for: al vencer se corta y se cierra).
-#     · CIERRE: lwip_close() BLOQUEA el intérprete hasta que lwIP encola el FIN.
-#       Mientras dura se deja risk=web:close en la RTC: si el WDT reinicia ahí,
-#       /api/status → reset.app dice "wdt@web:close".
+#     · CIERRE: lwip_close() BLOQUEA hasta encolar el FIN; mientras, risk=web:close
+#       en la RTC (un reinicio por WDT ahí sale como "wdt@web:close").
 #     · WATCHDOG LÓGICO (web/watchdog.py): respuesta en curso > HTTP_BUSY_MAX_S → se
 #       cancela; clientes rechazados y nada servido en HTTP_STALL_S → se
 #       reinicia el servidor; si sigue igual otro HTTP_STALL_S → reinicio
 #       controlado de la tarjeta (why=web_hung).
-#     · sockets abiertos (también preconexiones del navegador): config.HTTP_MAX_OPEN;
-#       uno más se cierra sin respuesta. Petición con plazo HTTP_TIMEOUT_S.
-#     · ESP-IDF libre tras cada trozo: stats() → idf_min_resp (mínimo desde el
-#       arranque) e idf_min_last (última respuesta).
+#     · sockets abiertos (y preconexiones): HTTP_MAX_OPEN; uno más se cierra sin respuesta.
+#     · ESP-IDF libre tras cada trozo: stats() → idf_min_resp / idf_min_last.
 #   Sin SO_LINGER ni SO_SNDBUF en ESP32; TCP_NODELAY sí (query.nodelay).
 # - Rutas: dict ruta → función(req) que devuelve (status, content_type, body,
 #   headers_extra). body puede ser str/bytes o un ITERABLE de str: entonces se
 #   envía por partes (lotes de ~256 B) sin Content-Length; el cierre de la
 #   conexión marca el final (HTTP/1.0). Así no se arma un string grande.
-# - gc.collect() antes de cada ruta: la respuesta se construye con el montón
-#   limpio y no obliga a MicroPython a crecer tomando memoria de ESP-IDF.
+# - gc.collect() antes de cada ruta: montón limpio, sin crecer a costa de ESP-IDF.
 # - Estáticos desde /www: si existe <archivo>.gz se envía con
 #   Content-Encoding: gzip, en trozos de 512 B para no cargar todo en RAM.
 import asyncio
@@ -272,9 +268,13 @@ async def _busy(writer, req):
         held += 1           # no cuenta para el watchdog (HTTP_STALL_S)
     else:
         rejected += 1
-    extra = [("Retry-After", "5" if hold else "1"), ("Cache-Control", "no-store")]
+    # envío en curso (0.7.5): X-Clima-Sync: 1 y "sync": true → el cliente conserva lo
+    # último y espera Retry-After (el envío dura ~7–10 s), sin mostrar error
+    extra = [("Retry-After", "10" if hold else "1"), ("Cache-Control", "no-store"),
+             ("X-Clima-Sync", "1" if hold else "0")]
     if req.path.startswith("/api/"):
-        await send(writer, 503, "application/json", '{"error":"ocupado"}', extra, gate=False)
+        await send(writer, 503, "application/json", '{"error":"sincronizando","sync":true}'
+                   if hold else '{"error":"ocupado"}', extra, gate=False)
     else:
         await send(writer, 503, "text/html; charset=utf-8", _BUSY_HTML, extra, gate=False)
 

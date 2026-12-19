@@ -194,16 +194,40 @@ vivo ≥ 8 192 B y `growths` = 0.
 todo como en 0.7.2. Con `"live"` (solo `config.py`: se sube con `deploy.py`, sin
 reflashear) el envío horario corre sin reiniciar (`sync/live.py` + `sync/post.py`):
 POST a Apps Script por partes (el lote se recorre dos veces desde la flash: una
-para el `Content-Length`, otra para mandarlo por un búfer fijo de
-`SYNC_LIVE_CHUNK_B`), respuesta con `readinto` en un búfer fijo de
-`SYNC_LIVE_RESP_B`, un solo `SSLContext` para `script.google.com` y su
-redirección a `script.googleusercontent.com`, `quiet` durante cada handshake. Tras
+para el `Content-Length`, otra para mandarlo por un búfer fijo), respuesta con
+`readinto` en un búfer fijo de `SYNC_LIVE_RESP_B`, un solo `SSLContext` para
+`script.google.com` y su redirección a `script.googleusercontent.com`, `quiet`
+durante el envío (desde 0.7.5, todo el envío). Tras
 `SYNC_LIVE_FAILS_MAX` (2) fallos seguidos se reinicia en modo envío
 (`sr=live_fallback`); el contador vive en RAM, así que el envío siguiente vuelve a
 intentar en vivo. Con `SYNC_DRY_RUN = True` el envío en vivo manda
 `{"token":…, "test": true}` (Code.gs lo valida sin escribir); sin
 `APPS_SCRIPT_URL` en `secrets.py`, HEAD a los hosts de prueba. Resultado en
 `/api/status` → `sync.live` y `/sync_live.json`.
+
+### tlstest de 0.7.4 y cambios de 0.7.5
+
+Con carga: 18/20. En el envío 11 el montón creció 54 → 75 KB y el handshake
+siguiente quedó con 5 024 B de ESP-IDF (bloque 1 664 B): mbedTLS respondió
+«certificate is not correctly signed», que en realidad era falta de memoria. En el
+envío 19 hubo `OSError(12)` con 28 152 B libres antes del handshake. Margen vivo
+mínimo 4 000 B; sin carga 20/20 con 4 960 B. Por fase (Python vivo máx): contexto
+320, handshake 1 712, respuesta 5 344 B. `gc_grew` contó 35 con 1 crecimiento
+real (falsos positivos del montón estimado).
+
+| Cambio 0.7.5 | Dónde |
+|---|---|
+| `quiet` (web 503, BLE en pausa) durante TODO el envío: de la primera conexión al final de la última respuesta | `sync/post.py` (`Conn.hold`/`release`) |
+| respuesta en búferes fijos sin cadenas: `readinto` sobre 384 B, estado y Location por una máquina de estados (Location a 512 B, cuerpo a 256 B); con un 3xx deja de leer al terminar las cabeceras | `sync/httpresp.py` |
+| 503 de sincronización identificable: `Retry-After: 10`, `X-Clima-Sync: 1`, `{"sync":true}`; el dashboard conserva los valores y muestra «sincronizando…» | `web/server.py`, `www/index.html` |
+| fallo TLS con montón crecido o ESP-IDF < `SYNC_MEM_FAIL_IDF` (8 KB) → `mem: …` (`MEM` en tlstest) | `sync/post.py`, `sync/tlstest.py` |
+| `gc_grew` sin falsos positivos: asignado > capacidad, o montón estimado +16 KB en 2 muestras seguidas, o `health.growths` | `sync/memwatch.py` |
+| gate: `SYNC_LIVE_PRE_HS_MIN` = 36 864 B y `SYNC_LIVE_PRE_HS_BIG_MIN` = 18 432 B; si no deja, esa ventana sale por el modo por reinicio (`sr=live_gate`) sin contar como fallo; log «gate: memoria insuficiente → reinicio» | `config.py`, `sync/live.py` |
+| criterio final de `tlstest`: N/N, margen vivo ≥ 6 144 B y 0 crecimientos reales (`idf_ok` aparte) | `sync/tlstest.py` |
+
+**Decisión:** si `tlstest --load` pasa ese criterio, se prueba `"live"` unas
+horas; si no, `"reboot"` queda como modo definitivo y el código en vivo sigue en
+el firmware, desactivado, para una placa futura con PSRAM.
 
 ### El fallo del envío en vivo de 0.7.3 y lo que cambia en 0.7.4
 

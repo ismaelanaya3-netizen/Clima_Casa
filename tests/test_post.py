@@ -94,21 +94,50 @@ class TestFormat(unittest.TestCase):
         self.assertFalse(post.host_ok("evil.com"))
         self.assertFalse(post.host_ok("googleusercontent.com.evil.com"))
 
-    def test_parse(self):
-        st, loc, body = post.parse(_resp(302, [("Location", LOC)], b"<html>"))
-        self.assertEqual((st, loc, body), (302, LOC, b"<html>"))
-        st, loc, body = post.parse(_resp(200, [("transfer-encoding", "chunked")],
-                                         b"5\r\n{\"ok\"\r\n6\r\n:true}\r\n0\r\n\r\n"))
-        self.assertEqual(json.loads(body), {"ok": True})
-        with self.assertRaises(ValueError):
-            post.parse(b"basura")
+    def test_resp_parser_any_split(self):
+        from sync import httpresp
+        data = _resp(302, [("Content-Type", "text/html"), ("LOCATION", LOC),
+                           ("X-Loc", "nada")], b"<HTML>" + b"x" * 300)
+        for step in (1, 7, 37, 384):                       # cortado en cualquier byte
+            r = httpresp.Resp()
+            for i in range(0, len(data), step):
+                part = bytearray(data[i:i + step])
+                r.feed(part, len(part))
+            self.assertEqual((r.status, r.location()), (302, LOC), step)
+            self.assertTrue(r.headers_done())
 
-    def test_read_resp_fixed_buffer(self):
-        data = _resp(200, [], b"x" * 500)
-        buf = bytearray(128)
-        n = asyncio.run(post.read_resp(_Reader(data), buf))
-        self.assertEqual(n, 128)                          # lo que no cabe se descarta
-        self.assertEqual(bytes(buf), data[:128])
+    def test_resp_body_and_chunked(self):
+        from sync import httpresp
+        r = httpresp.Resp()
+        d = _resp(200, [("transfer-encoding", "chunked")],
+                  b"5\r\n{\"ok\"\r\n6\r\n:true}\r\n0\r\n\r\n")
+        r.feed(bytearray(d), len(d))
+        self.assertEqual(json.loads(r.data()), {"ok": True})
+        r = httpresp.Resp()
+        d = _resp(200, [], b"y" * 1000)
+        r.feed(bytearray(d), len(d))
+        self.assertEqual(r.nbody, config.SYNC_LIVE_BODY_B)  # lo que no cabe se descarta
+        self.assertIsNone(r.location())
+
+    def test_resp_read_fixed_buffer(self):
+        from sync import httpresp
+        r = httpresp.Resp()
+        buf = bytearray(config.SYNC_LIVE_RESP_B)
+        data = _resp(302, [("Location", LOC)], b"<HTML>" + b"z" * 5000)
+        reader = _Reader(data, step=10 ** 6)
+        n = asyncio.run(httpresp.read(reader, buf, r))
+        self.assertLess(n, len(data))                        # 302: no lee el HTML entero
+        self.assertEqual(r.location(), LOC)
+        with self.assertRaises(ValueError):
+            asyncio.run(httpresp.read(_Reader(b""), buf, httpresp.Resp()))
+
+    def test_long_location_rejected(self):
+        from sync import httpresp
+        r = httpresp.Resp()
+        d = _resp(302, [("Location", "https://x/" + "a" * 600)])
+        r.feed(bytearray(d), len(d))
+        with self.assertRaises(ValueError):
+            r.location()
 
     def test_out_chunks(self):
         w = _Writer([])
@@ -259,15 +288,20 @@ class TestSend(unittest.TestCase):
 class _Watch:
     """memwatch falso: ESP-IDF antes del handshake y crecimientos a elección."""
 
-    def __init__(self, pre, grew=0):
+    def __init__(self, pre, grew=0, big=None, idf_min=50000):
         self.pre, self.grew, self.checks = pre, grew, 0
+        self.big = pre if big is None else big
+        self.idf_min = idf_min
 
     def phase(self, i):
         pass
 
+    def grown(self):
+        return self.grew
+
     def pre_handshake(self):
         self.checks += 1
-        return self.pre, self.pre
+        return self.pre, self.big
 
 
 class TestGate(TestSend):
@@ -277,6 +311,7 @@ class TestGate(TestSend):
         r = asyncio.run(post.send(self.store, True, watch=w, gate=True))
         self.assertFalse(r["ok"])
         self.assertIn("idf_pre_hs", r["aborted"])
+        self.assertNotIn("error", r)                         # gate: no es un error
         self.assertEqual([e for e in self.log if e[0] == "open"], [])   # sin intentarlo
 
     def test_growth_aborts(self):
@@ -284,6 +319,42 @@ class TestGate(TestSend):
         r = asyncio.run(post.send(self.store, True, watch=w, gate=True))
         self.assertIn("creció", r["aborted"])
         self.assertEqual(self.log, [])
+
+    def test_small_block_aborts(self):
+        w = _Watch(10 ** 6, big=config.SYNC_LIVE_PRE_HS_BIG_MIN - 1)
+        r = asyncio.run(post.send(self.store, True, watch=w, gate=True))
+        self.assertIn("bloque", r["aborted"])
+        self.assertEqual(self.log, [])
+
+    def test_tls_fail_with_growth_is_memory(self):
+        async def boom(*a, **k):
+            raise ValueError("certificate is not correctly signed")
+        asyncio.open_connection = boom
+        for w in (_Watch(10 ** 6, grew=1), _Watch(10 ** 6, idf_min=5024)):
+            r = asyncio.run(post.send(self.store, True, watch=w, gate=False))
+            self.assertTrue(r["mem"])
+            self.assertTrue(r["error"].startswith("mem: "), r["error"])
+        r = asyncio.run(post.send(self.store, True, watch=_Watch(10 ** 6), gate=False))
+        self.assertNotIn("mem", r)                           # con memoria: error real
+
+    def test_quiet_covers_whole_send(self):
+        self.reply = {"ok": True, "test": True}
+        ev = []
+        self.log = ev
+
+        class Q:
+            async def begin(self):
+                ev.append(("begin",))
+
+            def end(self):
+                ev.append(("end",))
+        r = asyncio.run(post.send(self.store, True, quiet=Q()))
+        self.assertTrue(r["ok"], r)
+        kinds = [e[0] for e in ev]
+        self.assertEqual(kinds[0], "begin")                  # antes de la 1.ª conexión
+        self.assertEqual(kinds[-1], "end")                   # tras la última respuesta
+        self.assertEqual(kinds.count("begin"), 1)
+        self.assertEqual(kinds.count("open"), 2)
 
     def test_no_gate_measures_and_goes_on(self):
         self.reply = {"ok": True, "test": True}

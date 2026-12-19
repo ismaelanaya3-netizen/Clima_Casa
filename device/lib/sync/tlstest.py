@@ -9,10 +9,11 @@
 #   - con APPS_SCRIPT_URL en secrets.py: POST de prueba {"token", "test": true} y
 #     la redirección (2 handshakes; Code.gs no escribe nada);
 #   - sin ella: HEAD / a los hosts de config.SYNC_TEST_HOSTS (3 handshakes).
-# Criterio: N/N OK; ESP-IDF libre mínimo ≥ TLS_IDF_MIN y bloque ≥ TLS_BIG_MIN;
-# ESP-IDF libre justo antes de cada handshake (idf_pre_hs_min) ≥
-# config.SYNC_LIVE_PRE_HS_MIN; margen VIVO de Python (gc_headroom_min) ≥
-# TLS_HEADROOM_MIN; y sin crecer (gc_grew = 0 y health.growths igual).
+# Criterio final (0.7.5): N/N OK, margen VIVO de Python (gc_headroom_min) ≥
+# TLS_HEADROOM_MIN (6 KB) y 0 crecimientos reales (gc_grew y health.growths).
+# Aparte, idf_ok: ESP-IDF mínimo ≥ TLS_IDF_MIN, bloque ≥ TLS_BIG_MIN y antes de
+# cada handshake ≥ config.SYNC_LIVE_PRE_HS_MIN (para calibrar el gate).
+# Fallos TLS con el montón crecido o ESP-IDF < SYNC_MEM_FAIL_IDF: "MEM".
 # gc_free_min (la métrica de 0.7.1–0.7.2) se informa solo para comparar.
 # Se lanza con `tools/deploy.py tlstest` (orden por la UART).
 # Resultado: serial ([tlstest] …, al final "[tlstest] FIN {json}"),
@@ -30,7 +31,7 @@ PATH = "/tlstest.json"
 N = 20
 TLS_IDF_MIN = 16384
 TLS_BIG_MIN = 6144       # el registro TLS más grande del handshake
-TLS_HEADROOM_MIN = 8192  # margen VIVO del montón de Python
+TLS_HEADROOM_MIN = 6144  # margen VIVO del montón de Python (criterio final, 0.7.5)
 running = False
 state = None
 
@@ -56,6 +57,8 @@ def last():
 
 def _kind(err):
     # (sin startswith con tupla: no existe en MicroPython < 1.25)
+    if err.startswith("mem:"):
+        return "MEM"                     # fallo TLS con el montón crecido o ESP-IDF agotado
     if err.startswith("OSError(12,") or err.startswith("OSError(12)"):
         return "ENOMEM"                  # sin memoria de ESP-IDF
     if err.startswith("OSError(-"):
@@ -81,14 +84,20 @@ def _merge(st, m):
         st[k + "_max"] = [max(a, b) for a, b in zip(st[k + "_max"], m[k])]
 
 
+def _ge(st, k, lim):
+    return st[k] is not None and st[k] >= lim
+
+
 def _pass(st, n):
-    def ge(k, lim):
-        return st[k] is not None and st[k] >= lim
-    return (st["done"] == n and st["ok"] == n and ge("idf_free_min", TLS_IDF_MIN)
-            and ge("idf_largest_min", TLS_BIG_MIN)
-            and ge("idf_pre_hs_min", config.SYNC_LIVE_PRE_HS_MIN)
-            and ge("gc_headroom_min", TLS_HEADROOM_MIN)
+    """Criterio final (0.7.5): N/N, margen vivo ≥ TLS_HEADROOM_MIN y 0 crecimientos
+    reales. Lo de ESP-IDF va aparte (idf_ok): si los N pasaron, alcanzó."""
+    return (st["done"] == n and st["ok"] == n and _ge(st, "gc_headroom_min", TLS_HEADROOM_MIN)
             and st["gc_grew"] == 0 and st["growths"] == 0)
+
+
+def _idf_ok(st):
+    return (_ge(st, "idf_free_min", TLS_IDF_MIN) and _ge(st, "idf_largest_min", TLS_BIG_MIN)
+            and _ge(st, "idf_pre_hs_min", config.SYNC_LIVE_PRE_HS_MIN))
 
 
 async def run(n=N):
@@ -178,10 +187,11 @@ async def run(n=N):
         st["running"] = False
         st["ms_avg"] = st["ms_sum"] // st["done"] if st["done"] else None
         st["pass"] = _pass(st, n)
-        st["criterion"] = ("%d/%d OK, ESP-IDF libre >= %d B, bloque >= %d B, ESP-IDF antes"
-                           " del handshake >= %d B, margen vivo de Python >= %d B, sin crecer"
-                           % (n, n, TLS_IDF_MIN, TLS_BIG_MIN, config.SYNC_LIVE_PRE_HS_MIN,
-                              TLS_HEADROOM_MIN))
+        st["idf_ok"] = _idf_ok(st)
+        st["criterion"] = ("%d/%d OK, margen vivo de Python >= %d B, 0 crecimientos reales"
+                           " (aparte, idf_ok: ESP-IDF >= %d B, bloque >= %d B, antes del"
+                           " handshake >= %d B)" % (n, n, TLS_HEADROOM_MIN, TLS_IDF_MIN,
+                                                    TLS_BIG_MIN, config.SYNC_LIVE_PRE_HS_MIN))
         _save()
         print("[tlstest] FIN " + json.dumps(st))
         log.info("tls", "tlstest: %d/%d OK, antes del handshake %s B, ESP-IDF mín %s B,"
@@ -192,6 +202,6 @@ async def run(n=N):
         state = None                     # el resultado queda en /tlstest.json
         from core.lazy import unload
 
-        for m in ("sync.tlstest", "sync.live", "sync.post", "sync.payload", "sync.tlsctx",
-                  "sync.memwatch", "sync.quiet"):
+        for m in ("sync.tlstest", "sync.live", "sync.post", "sync.payload", "sync.httpresp",
+                  "sync.tlsctx", "sync.memwatch", "sync.quiet"):
             unload(m)

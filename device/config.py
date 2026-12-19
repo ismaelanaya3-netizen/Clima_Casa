@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.7.4-mpy"
+FW_VERSION = "0.7.5-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -231,12 +231,17 @@ SYNC_MODE = "reboot"
 SYNC_LIVE_TIMEOUT_S = 45    # tope de un envío en vivo (POST + redirección)
 SYNC_LIVE_FAILS_MAX = 2     # fallos seguidos antes del respaldo por reinicio
 SYNC_LIVE_BATCH = 72        # registros por envío (6 h); el resto, en el siguiente
-SYNC_LIVE_CHUNK_B = 512     # búfer fijo de escritura (cuerpo por partes)
-SYNC_LIVE_RESP_B = 2048     # búfer fijo de la respuesta (readinto)
-# 0.7.4: justo antes de cada handshake en vivo, si ESP-IDF libre < esto o el
-# montón de Python ya creció, el envío se aborta sin intentarlo y pasa directo al
-# respaldo por reinicio. tlstest exige este mínimo en su criterio (idf_pre_hs_min).
-SYNC_LIVE_PRE_HS_MIN = 24576
+SYNC_LIVE_RESP_B = 384      # búfer fijo de lectura (readinto) y de escritura del cuerpo
+SYNC_LIVE_LOC_B = 512       # búfer fijo para Location (la URL de redirección)
+SYNC_LIVE_BODY_B = 256      # búfer fijo para el JSON de Code.gs
+SYNC_MEM_FAIL_IDF = 8192    # fallo TLS con ESP-IDF mínimo < esto (o montón crecido) = memoria
+# Gate (0.7.4, 0.7.5): justo antes de cada handshake en vivo, si ESP-IDF libre <
+# SYNC_LIVE_PRE_HS_MIN, el bloque mayor < SYNC_LIVE_PRE_HS_BIG_MIN (el búfer de
+# entrada de mbedTLS pide ~16,7 KB contiguos) o el montón de Python ya creció, el
+# envío no se intenta: esa ventana sale por el modo por reinicio, sin error.
+# (0.7.4: un handshake falló con 28 152 B libres; con 32 032 B entró justo.)
+SYNC_LIVE_PRE_HS_MIN = 36864
+SYNC_LIVE_PRE_HS_BIG_MIN = 18432
 SYNC_TEST_HOSTS = (         # (host, archivo de CA raíz en /certs sin .pem)
     ("script.google.com", "gts"),
     ("script.googleusercontent.com", "gts"),

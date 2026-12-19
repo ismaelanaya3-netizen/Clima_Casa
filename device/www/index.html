@@ -8,7 +8,7 @@
 --good:#0aac23;--warn:#fbb315;--serious:#f18a59;--bad:#dc3c3d;--accent:#257de0}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111;--card:#191919;--ink:#efefef;--mute:#9c9c9c;--grid:#303030;--axis:#474747;--ring:rgba(255,255,255,.1);--accent:#338ced}}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font:15px/1.35 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-header{padding:14px 16px 4px}h1{font-size:20px;margin:0}#st{color:var(--mute);font-size:13px}
+header{padding:14px 16px 4px}h1{font-size:20px;margin:0}#st{color:var(--mute);font-size:13px}#st.sync::after{content:' · sincronizando…';opacity:.8}
 h2{font-size:15px;margin:14px 0 8px}.wrap{padding:0 16px 12px}
 .box{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 0 0 1px var(--ring)}
 #vent{display:flex;gap:10px;align-items:center;margin:10px 16px 0}#vent b{font-size:17px}
@@ -97,14 +97,23 @@ $('tok').value=localStorage.ccTok||'';
 
 // La tarjeta responde UNA petición a la vez (memoria de ESP-IDF): este panel
 // las hace en fila y, si recibe 503 (ocupado), espera Retry-After y reintenta.
-let QUEUE=Promise.resolve();
+// 503 con X-Clima-Sync: 1 = la tarjeta está enviando datos (~7–10 s): NADA se
+// pide hasta que pase Retry-After (sin reintentos seguidos), se conservan los
+// últimos valores y el estado dice «sincronizando…»; r.sync marca la respuesta.
+let QUEUE=Promise.resolve(),SYNC_UNTIL=0;
+const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
+function syncing(on){$('st').classList.toggle('sync',on)}
 function api(url,opt){
   const run=async()=>{for(let i=0;;i++){
-    let r;
+    let r;const w=SYNC_UNTIL-Date.now();if(w>0)await sleep(w);
     try{r=await fetch(url,Object.assign({cache:'no-store'},opt))}
-    catch(e){if(i>=2)throw e;await new Promise(ok=>setTimeout(ok,2000));continue}   // respuesta cortada
-    if(r.status!==503||i>=4)return r;
-    await new Promise(ok=>setTimeout(ok,1000*(Number(r.headers.get('Retry-After'))||1)*(1+i/2)))}};
+    catch(e){if(i>=2)throw e;await sleep(2000);continue}   // respuesta cortada
+    const ra=Number(r.headers.get('Retry-After'))||1;
+    if(r.status===503&&r.headers.get('X-Clima-Sync')==='1'){
+      syncing(true);SYNC_UNTIL=Date.now()+ra*1000;
+      if(i>=2){r.sync=true;return r}continue}          // ~30 s como mucho, 1 intento cada 10 s
+    if(r.status!==503||i>=4){if(r.ok)syncing(false);return r}
+    await sleep(1000*ra*(1+i/2))}};
   const p=QUEUE.then(run,run);QUEUE=p.catch(()=>{});return p;
 }
 const f=(v,d,u)=>v==null?'—':v.toFixed(d)+u;
@@ -158,7 +167,8 @@ function vent(j){
 }
 async function loadLatest(){
   try{
-    const j=await (await api('/api/latest')).json();LAST=j;if(j.ts)SKEW=j.ts-Date.now()/1000;
+    const r=await api('/api/latest');if(r.sync)return;       // sincronizando: quedan los últimos valores
+    const j=await r.json();if(!r.ok||!j.channels)throw new Error(r.status);LAST=j;if(j.ts)SKEW=j.ts-Date.now()/1000;
     const cards=$('cards'),empty=[];cards.replaceChildren();
     const ext=j.channels.find(c=>c.id===CH.exterior),extBad=!ext||implausible(ext.id,ext.t);   // Δext sin sentido
     for(const c of sortCards(j.channels)){if(hasSensor(c.id))cards.append(card(c,extBad||implausible(c.id,c.t)?null:j.delta_ext[c.id]));else empty.push(c.name)}
@@ -215,6 +225,7 @@ async function loadHistory(full=true){
   if(!inc)$('hmsg').textContent='Cargando…';
   try{
     const r=await api('/api/history?'+new URLSearchParams({ch:ids.join(','),from,to:now,step}));
+    if(r.sync){setTimeout(()=>loadHistory(full),15000);return}   // la gráfica se queda como está
     const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
     if(inc&&j.cols.join()===HIST.cols.join()){          // se agregan las filas nuevas, se descartan las viejas
       j.rows=HIST.rows.filter(x=>x[0]<from&&x[0]>=now-span).concat(j.rows);j.from=now-span}
@@ -360,6 +371,7 @@ async function post(body){
   localStorage.ccTok=$('tok').value;
   try{
     const r=await api('/api/config',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+$('tok').value},body:JSON.stringify(body)});
+    if(r.sync)throw new Error('la tarjeta está sincronizando; intenta en unos segundos');
     const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
     setChannels(j);m.textContent='✓ Guardado';loadLatest();
   }catch(e){m.textContent='✗ '+e.message;m.style.color=css('--bad');$('cfg').open=true}
@@ -380,7 +392,8 @@ function setChannels(j){
   cfgForm();chips();
 }
 async function init(){
-  try{setChannels(await (await api('/api/channels')).json())}
+  try{const r=await api('/api/channels');if(r.sync)return setTimeout(init,10000);
+    if(!r.ok)throw new Error(r.status);setChannels(await r.json())}
   catch(e){$('st').textContent='Sin conexión con el gateway';return setTimeout(init,10000)}
   await loadLatest();
   window.addEventListener('load',loadHistory);if(document.readyState==='complete')loadHistory();

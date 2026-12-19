@@ -15,10 +15,13 @@
 #   gc_headroom_min = gc_cap − gc_live_max: lo que de verdad le queda a Python.
 # La basura no hace crecer el montón (la 1.23 crece solo si una asignación falla
 # TRAS recolectar), así que lo que decide es el margen VIVO.
-#   gc_grew         veces que el montón CRECIÓ durante la medición (0.7.4): lo
-#                   asignado superó gc_cap, o el montón estimado saltó > 8 KB. La
-#                   1.23 devuelve la zona nueva en cuanto queda vacía, así que
-#                   health.growths (que mira después) no lo ve; aquí sí.
+#   gc_grew         veces que el montón CRECIÓ de verdad durante la medición. Desde
+#                   0.7.5 sin falsos positivos (0.7.4 contó 35 con 1 real): cuenta
+#                   si lo asignado supera gc_cap (seguro), si el montón estimado
+#                   sube ≥ 16 KB respecto del inicio en 2 muestras recolectadas
+#                   seguidas (una zona nueva mide ≥ 16 KB; el ruido de leer el
+#                   bloque de ESP-IDF en otro momento, no dos veces), o si
+#                   health.growths subió. Se toma el mayor de los tres.
 #   idf_pre_hs_min  ESP-IDF libre justo ANTES de cada handshake (0.7.4): una
 #                   asignación de mbedTLS que falla se deshace en el acto y el
 #                   mínimo muestreado no la ve; esto dice con cuánto se entró.
@@ -32,7 +35,8 @@ from system import health
 IDF_MS = 20                 # muestreo de ESP-IDF
 GC_EVERY = 5                # recolectar cada 5 muestras (~100 ms)
 PHASES = ("ctx", "handshake", "response")
-GROW_B = 8192               # salto del montón estimado que cuenta como crecimiento
+GROW_B = 16384              # salto del montón estimado que cuenta como crecimiento
+GROW_HITS = 2               # … en tantas muestras recolectadas SEGUIDAS
 
 
 def cap():
@@ -63,6 +67,9 @@ class Watch:
         self.ph_idf0, self.ph_idf = [0] * n, [0] * n     # ESP-IDF al empezar / mínimo
         self.grew = 0
         self._grown = False
+        self._hits = 0
+        self.g0 = health.growths
+        self.est0 = self.cap                    # montón estimado al empezar (lectura estable)
         self.pre_hs = None                  # mínimo de ESP-IDF libre antes de un handshake
         self.pre_big = None
         self._stop = False
@@ -84,10 +91,12 @@ class Watch:
         if g < self.gc_free_min:
             self.gc_free_min = g
         grown = a > self.cap                 # asignado > capacidad: creció seguro
-        if collect and not grown and health.idf()[1] == b:
+        if collect and health.idf()[1] == b:
             # montón estimado (solo si el bloque no cambió entre las dos lecturas:
             # gc.mem_free() suma el bloque de ESP-IDF de SU momento)
-            grown = a + g > self.cap + GROW_B
+            self._hits = self._hits + 1 if a + g >= self.est0 + GROW_B else 0
+        if self._hits >= GROW_HITS:
+            grown = True
         if grown and not self._grown:
             self.grew += 1
         self._grown = grown
@@ -122,6 +131,10 @@ class Watch:
             self.pre_big = b
         return f, b
 
+    def grown(self):
+        """Crecimientos reales vistos (el mayor de memwatch y health.growths)."""
+        return max(self.grew, health.growths - self.g0)
+
     async def _run(self):
         while not self._stop:
             self._k += 1
@@ -154,7 +167,7 @@ class Watch:
     def result(self):
         return {"gc_cap": self.cap, "gc_alloc_max": self.alloc_max,
                 "gc_live_max": self.live_max, "gc_headroom_min": self.cap - self.live_max,
-                "gc_free_min": self.gc_free_min, "gc_grew": self.grew,
+                "gc_free_min": self.gc_free_min, "gc_grew": self.grown(),
                 "idf_pre_hs_min": self.pre_hs, "idf_pre_hs_big_min": self.pre_big,
                 "idf_free_min": self.idf_min,
                 "idf_largest_min": self.big_min, "phase_gc": self.phase_gc(),

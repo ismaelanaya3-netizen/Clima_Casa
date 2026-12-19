@@ -10,9 +10,11 @@
 # Respaldo: tras config.SYNC_LIVE_FAILS_MAX fallos SEGUIDOS se reinicia en modo
 # envío (trigger._go("live_fallback")): el reinicio limpia la memoria y el
 # contador (vive en RAM), así que el envío siguiente vuelve a intentar en vivo.
-# Desde 0.7.4 (post.py, gate): si justo antes de un handshake ESP-IDF libre <
-# config.SYNC_LIVE_PRE_HS_MIN o el montón de Python ya creció, el envío se aborta
-# SIN intentar el handshake y pasa DIRECTO al respaldo (sin esperar 2 fallos).
+# Gate (post.py; 0.7.4, 0.7.5): si justo antes de un handshake ESP-IDF libre <
+# config.SYNC_LIVE_PRE_HS_MIN, el bloque mayor < SYNC_LIVE_PRE_HS_BIG_MIN o el
+# montón de Python ya creció, el envío NO se intenta: la misma ventana sale por
+# el modo por reinicio (sr=live_gate), sin contar como fallo ni perder datos.
+# Log: "gate: memoria insuficiente → reinicio".
 # Resultado: /sync_live.json y /api/status → sync.live (también tras reiniciar).
 # El módulo (y post, quiet, tlsctx, memwatch) se descarga al terminar cada envío.
 import asyncio
@@ -99,36 +101,47 @@ async def run(reason, agg=None, store=None):
         health.watch()
         res["growths"] = health.growths - g0
         res["ms"] = time.ticks_diff(time.ticks_ms(), t)
-        trigger.live_fails = 0 if res.get("ok") else trigger.live_fails + 1
+        gated = bool(res.get("aborted"))
+        res["gated"] = gated
+        # gate (memoria insuficiente antes del handshake): NO es un fallo; la misma
+        # ventana sale por el modo por reinicio y no cuenta para SYNC_LIVE_FAILS_MAX
+        if not gated:
+            trigger.live_fails = 0 if res.get("ok") else trigger.live_fails + 1
         res["fails"] = trigger.live_fails
-        # sin memoria para el handshake (gate): directo al respaldo, sin intentarlo
-        fallback = not res.get("ok") and (bool(res.get("aborted"))
-                                          or trigger.live_fails >= config.SYNC_LIVE_FAILS_MAX)
+        fallback = gated or (not res.get("ok")
+                             and trigger.live_fails >= config.SYNC_LIVE_FAILS_MAX)
         res["fallback"] = fallback
         trigger.live_last = res
         trigger.live_busy = False
         _save(res)
+        what = "GATE" if gated else ("OK" if res.get("ok") else
+                                     ("FALLÓ (memoria)" if res.get("mem") else "FALLÓ"))
         print("[sync] en vivo (%s) %s: %d filas, %d B en %d ms | idf_pre_hs %s, idf_min %d,"
               " bloque %d, margen vivo %d (cap %d, vivo máx %d), creció %s%s" % (
-                  reason, "ABORTADO" if res.get("aborted") else
-                  ("OK" if res.get("ok") else "FALLÓ"), res.get("rows") or 0,
-                  res.get("bytes") or 0, res["ms"], res.get("idf_pre_hs"),
-                  res.get("idf_min") or 0,
+                  reason, what, res.get("rows") or 0, res.get("bytes") or 0, res["ms"],
+                  res.get("idf_pre_hs"), res.get("idf_min") or 0,
                   res.get("idf_largest_min") or 0, res.get("gc_headroom_min") or 0,
                   res.get("gc_cap") or 0, res.get("gc_live_max") or 0, res.get("gc_grew"),
-                  (" — " + res["error"]) if res.get("error") else ""))
-        (log.info if res.get("ok") else log.warn)(
-            "sync", "envío en vivo %s (%s): %s filas, %s B, %d ms, margen vivo %s B%s",
-            "OK" if res.get("ok") else "falló", reason, res.get("rows"), res.get("bytes"),
-            res["ms"], res.get("gc_headroom_min"),
-            (" — " + res["error"]) if res.get("error") else "")
+                  (" — " + (res.get("error") or res.get("aborted")))
+                  if res.get("error") or gated else ""))
+        if gated:
+            log.info("sync", "gate: memoria insuficiente → reinicio (%s)", res["aborted"])
+        else:
+            (log.info if res.get("ok") else log.warn)(
+                "sync", "envío en vivo %s (%s): %s filas, %s B, %d ms, margen vivo %s B%s",
+                "OK" if res.get("ok") else "falló", reason, res.get("rows"), res.get("bytes"),
+                res["ms"], res.get("gc_headroom_min"),
+                (" — " + res["error"]) if res.get("error") else "")
         from core.lazy import unload
 
-        for m in ("sync.post", "sync.payload", "sync.quiet", "sync.tlsctx", "sync.memwatch",
-                  "sync.live"):
+        for m in ("sync.post", "sync.payload", "sync.httpresp", "sync.quiet", "sync.tlsctx",
+                  "sync.memwatch", "sync.live"):
             unload(m)
     if fallback:
-        log.warn("sync", "envío en vivo %s: respaldo por reinicio",
-                 "abortado (" + res["aborted"] + ")" if res.get("aborted") else
-                 "fallido %d veces seguidas" % trigger.live_fails)
-        trigger._go("live_fallback", ag=agg.dump() if agg is not None else None)
+        # la ventana en curso del agregador va a la RTC y el cursor no se movió:
+        # el modo por reinicio manda lo mismo, sin perder datos
+        if not res.get("gated"):
+            log.warn("sync", "%d envíos en vivo fallidos seguidos: respaldo por reinicio",
+                     trigger.live_fails)
+        trigger._go("live_gate" if res.get("gated") else "live_fallback",
+                    ag=agg.dump() if agg is not None else None)

@@ -71,7 +71,8 @@ class TestLive(unittest.TestCase):
         if not ok:
             res["error"] = "OSError(12)"
         if aborted:
-            res["error"] = res["aborted"] = aborted
+            res.pop("error", None)
+            res["aborted"] = aborted
 
         async def fake_send(store, dry, quiet=None, watch=None, gate=False):
             self.calls.append((store, dry, quiet is not None, watch is not None, gate))
@@ -107,11 +108,13 @@ class TestLive(unittest.TestCase):
         self.assertTrue(r["fallback"])
         self.assertEqual(self.went, [("live_fallback", {"ag": "AG"})])
 
-    def test_abort_goes_straight_to_fallback(self):
-        r = self.run_live(False, aborted="idf_pre_hs 20000 < 24576")
-        self.assertEqual(trigger.live_fails, 1)             # sin esperar al segundo
-        self.assertTrue(r["fallback"])
-        self.assertEqual(self.went, [("live_fallback", {"ag": None})])
+    def test_gate_goes_to_reboot_without_error(self):
+        agg = types.SimpleNamespace(dump=lambda: "AG")
+        self.run_live(False)                                # un fallo real antes
+        r = self.run_live(False, aborted="idf_pre_hs 20000 < 36864", agg=agg)
+        self.assertEqual(trigger.live_fails, 1)             # el gate no suma fallos
+        self.assertTrue(r["gated"] and r["fallback"])
+        self.assertEqual(self.went, [("live_gate", {"ag": "AG"})])   # ventana a la RTC
 
     def test_mode_routes_trigger(self):
         config.SYNC_MODE = "reboot"
@@ -179,7 +182,30 @@ class TestMemwatch(unittest.TestCase):
             gc.mem_alloc, gc.mem_free = orig
         r = w.result()
         self.assertEqual(r["gc_grew"], 1)
+        self.assertEqual(w.grown(), 1)
         self.assertEqual(r["idf_pre_hs_min"], 0)
+
+
+    def test_estimate_noise_is_not_growth(self):
+        """0.7.4 contaba 35 «crecimientos» con 1 real: el ruido de una muestra
+        aislada (bloque de ESP-IDF leído en otro momento) ya no cuenta."""
+        from sync import memwatch
+        vals = {"a": 20000, "f": 36000}
+        orig = gc.mem_alloc, gc.mem_free
+        gc.mem_alloc = lambda: vals["a"]
+        gc.mem_free = lambda: vals["f"]
+        try:
+            w = memwatch.Watch()
+            for k in range(10):                 # saltos aislados de +20 KB
+                vals["f"] = 56000 if k % 2 else 36000
+                w.sample(True)
+            self.assertEqual(w.grown(), 0)
+            vals["f"] = 60000                   # +24 KB sostenido: zona nueva
+            w.sample(True)
+            w.sample(True)
+            self.assertEqual(w.grown(), 1)
+        finally:
+            gc.mem_alloc, gc.mem_free = orig
 
 
 if __name__ == "__main__":
