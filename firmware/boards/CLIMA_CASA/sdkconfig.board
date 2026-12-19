@@ -18,3 +18,12 @@ CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=64
 # LoadProhibited en tlsf_walk_pool al leer idf_heap_info. Desactivado desde 0.7.2.
 # CONFIG_MBEDTLS_DYNAMIC_BUFFER is not set
 # CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE is not set
+
+# TIME_WAIT corto (0.7.6): lwIP deja cada conexión que cierra la tarjeta (todas
+# las de la web, incluidos los 503 durante un envío) en TIME_WAIT 2 × MSL. Con el
+# valor por defecto (60000) eran 120 s, y con MEMP_MEM_MALLOC=1 cada PCB es un
+# malloc de ESP-IDF que queda repartido por el montón: fragmenta justo el bloque
+# contiguo (~16,7 KB) que mbedTLS pide al abrir una conexión TLS (OSError 12 en
+# tlstest 0.7.5 con carga). 5000 → 10 s; en una LAN doméstica no hay segmentos
+# viejos que proteger por más tiempo.
+CONFIG_LWIP_TCP_MSL=5000

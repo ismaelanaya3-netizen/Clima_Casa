@@ -24,7 +24,7 @@ if not hasattr(asyncio, "sleep_ms"):
 import config  # noqa: E402
 from storage import record  # noqa: E402
 from storage.store import Store  # noqa: E402
-from sync import payload, post, tlsctx  # noqa: E402
+from sync import conn, payload, post, tlsctx  # noqa: E402
 
 T0 = 1765065600
 N_BLE = sum(1 for c in config.CHANNELS if c[2] == "ble")
@@ -164,7 +164,7 @@ class TestSend(unittest.TestCase):
         sec.APPS_SCRIPT_URL, sec.APPS_SCRIPT_TOKEN = URL, "tok"
         sys.modules["secrets"] = sec
         self.addCleanup(self._restore)
-        for obj, name, val in ((asyncio, "open_connection", self.fake_open),
+        for obj, name, val in ((conn, "_open", self.fake_open),
                                (socket, "getaddrinfo", lambda *a: [(2, 1, 0, "", ("1.2.3.4", 443))]),
                                (post.timeutil, "now_unix", lambda: T0 + 9999),
                                (tlsctx, "context", self.fake_ctx)):
@@ -186,8 +186,8 @@ class TestSend(unittest.TestCase):
         self.ctxs += 1
         return object()
 
-    async def fake_open(self, host, port, ssl=None, server_hostname=None):
-        self.log.append(("open", host, ssl))
+    async def fake_open(self, c, host):
+        self.log.append(("open", host, c.ctx))
         if host == "script.google.com":
             data = _resp(302, [("Location", LOC)], b"<HTML>moved</HTML>")
         else:
@@ -329,7 +329,7 @@ class TestGate(TestSend):
     def test_tls_fail_with_growth_is_memory(self):
         async def boom(*a, **k):
             raise ValueError("certificate is not correctly signed")
-        asyncio.open_connection = boom
+        conn._open = boom
         for w in (_Watch(10 ** 6, grew=1), _Watch(10 ** 6, idf_min=5024)):
             r = asyncio.run(post.send(self.store, True, watch=w, gate=False))
             self.assertTrue(r["mem"])

@@ -205,6 +205,51 @@ intentar en vivo. Con `SYNC_DRY_RUN = True` el envío en vivo manda
 `APPS_SCRIPT_URL` en `secrets.py`, HEAD a los hosts de prueba. Resultado en
 `/api/status` → `sync.live` y `/sync_live.json`.
 
+### tlstest de 0.7.5 y cambios de 0.7.6
+
+Sin carga: 20/20, margen vivo mínimo 7 328 B, 0 crecimientos, `idf_pre_hs_min`
+51 760 B. Con carga: 18/20 y 19/20 (margen vivo mínimo 6 752 B, `idf_min` 20 280 B,
+**bloque mínimo 14 848 B**, 52 respuestas 503). Los 3 fallos fueron iguales:
+`OSError(12)` al abrir la **3.ª** conexión (`saltos=[302, 302]`) con ~51 KB libres
+antes del handshake. Sin `APPS_SCRIPT_URL`, el camino era HEAD a los 3 hosts de
+prueba: gts, gts y godaddy (api.telegram.org), que crea otro contexto.
+
+**De dónde sale el ENOMEM (leído en el código de MicroPython 1.23 / ESP-IDF 5.0.4):**
+
+- `extmod/modtls_mbedtls.c` convierte `MBEDTLS_ERR_SSL_ALLOC_FAILED` en
+  `OSError(MP_ENOMEM)` = `OSError(12)`. Sale de `wrap_socket` →
+  `mbedtls_ssl_setup`, que reserva el búfer de entrada (~16,7 KB **contiguos**) y
+  el de salida (~4,4 KB) en el montón de ESP-IDF.
+- Sin sockets de lwIP el error sería `ENFILE` (23), y `modsocket.c` antes
+  recolecta y reintenta. Sin PCB TCP fallaría `connect`.
+- Lo más probable es **fragmentación**: el total alcanzaba (~51 KB), pero no
+  había un bloque de 16,7 KB (bloque mínimo medido: 14 848 B). lwIP reserva cada
+  PCB con malloc (`MEMP_MEM_MALLOC=1`), y cada conexión que cierra la tarjeta
+  (todas las de la web, incluidos los 503) queda en TIME_WAIT 2 × `TCP_MSL` =
+  **120 s** con el valor por defecto, repartida por el montón.
+- tlstest corría sin gate: con él, `SYNC_LIVE_PRE_HS_BIG_MIN` (18 432 B) no habría
+  dejado intentar ese salto y esa ventana habría ido por reinicio.
+
+Límites de lwIP en el sdkconfig del build: `LWIP_MAX_SOCKETS=10`,
+`LWIP_MAX_ACTIVE_TCP=16`, `LWIP_MAX_LISTENING_TCP=16`, `LWIP_TCP_MSL=60000`
+(ahora 5000), `FIN_WAIT_TIMEOUT=20000`, `SO_LINGER` desactivado, `SND_BUF`/`WND`
+5 744.
+
+| Cambio 0.7.6 | Dónde |
+|---|---|
+| conexión por pasos (`dns → socket → connect → wrap → handshake → send → response`) en lugar de `asyncio.open_connection`; si `wrap_socket` falla se cierra el socket crudo | `sync/conn.py` (`_open`, `hop`) |
+| foto del fallo: host, paso, salto, ESP-IDF libre y bloque en ese momento y antes del handshake, sockets web abiertos y PCB web estimados en TIME_WAIT; va al log y a `sync.live.fail` | `sync/conn.py` (`Conn.failed`), `sync/live.py` |
+| reintento único de un salto que falla por memoria (ENOMEM, ENOBUFS o `MBEDTLS_ERR_*_ALLOC_FAILED`) en socket/connect/wrap/handshake: `gc.collect()`, `SYNC_LIVE_RETRY_MS` (500 ms), gate otra vez; si sale no es un fallo (`retries`) | `sync/conn.py` |
+| TIME_WAIT de 120 s a 10 s: `CONFIG_LWIP_TCP_MSL=5000` (**requiere reflashear**) | `firmware/boards/CLIMA_CASA/sdkconfig.board` |
+| durante el envío: como mucho `WEB_SYNC_MAX_OPEN` (2) sockets web (el resto se cierra sin respuesta: `web.dropped`) y la petición se lee con plazo de `WEB_SYNC_READ_S` (1 s) antes del 503; `web.tw` estima los PCB en TIME_WAIT | `web/server.py`, `config.py` |
+| tlstest por camino: `--path apps` (Apps Script, 2 saltos), `tg` (Telegram, 1 salto, `getMe` si hay token: no manda mensajes), `all` (los dos: 3 saltos con cambio de CA, como un envío con alerta), `head`; `--gate` cuenta cuántos envíos habrían ido al modo por reinicio | `sync/tlstest.py`, `sync/post.py`, `system/console.py`, `tools/deploy.py` |
+
+`HTTP_MAX_OPEN` ya era 2 antes de 0.7.6: el límite de 2 sockets durante el envío
+no cambia nada por defecto; `WEB_SYNC_MAX_OPEN = 1` lo bajaría solo durante el
+envío. El 503 sigue leyendo la petición (con el plazo corto): cerrar con datos sin
+leer hace que lwIP mande RST, y el navegador puede descartar el 503 y mostrar un
+error de red en lugar de «sincronizando…».
+
 ### tlstest de 0.7.4 y cambios de 0.7.5
 
 Con carga: 18/20. En el envío 11 el montón creció 54 → 75 KB y el handshake

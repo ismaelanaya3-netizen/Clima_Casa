@@ -68,6 +68,13 @@ filas.
 
 `secrets.py` no se versiona (`.gitignore`); `tools/deploy.py` lo sube a la tarjeta.
 
+Con `SYNC_DRY_RUN = True` (el valor actual) **ninguna prueba escribe filas**: el
+envío en vivo y `tlstest --path apps` mandan `{"token": …, "test": true}`, y
+`Code.gs` responde `{"ok":true,"test":true,…}` antes de abrir la hoja para
+escribir; el modo por reinicio solo abre TLS a los hosts de prueba.
+`tlstest --path tg` llama a `getMe` (valida el token del bot) y no manda mensajes.
+
+
 ## D. Fase 5 (firmware, mío)
 
 - **Modo envío real:** lee los pendientes (`ts > cursor`) en lotes y los manda con

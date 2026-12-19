@@ -54,6 +54,47 @@ class TestQuiet(unittest.TestCase):
         server.hold = False
         self.assertTrue(asyncio.run(_get("/api/small")).out.startswith(b"HTTP/1.0 200"))
 
+    def test_hold_limits_open_sockets(self):
+        # 0.7.6: durante el envío, más de WEB_SYNC_MAX_OPEN sockets → cerrar sin leer
+        from test_web import FakeWriter
+        server.hold = True
+        a0, d0, r0 = server.active, server.dropped, server.refused
+        server.active = config.WEB_SYNC_MAX_OPEN
+        try:
+            w = FakeWriter()
+            asyncio.run(server._handle(None, w))
+        finally:
+            server.active = a0
+        self.assertEqual(w.out, b"")
+        self.assertEqual((server.dropped - d0, server.refused - r0), (1, 1))
+        server.hold = False                                  # fuera del envío: no cuenta
+        server.active = config.WEB_SYNC_MAX_OPEN - 1
+        try:
+            if config.WEB_SYNC_MAX_OPEN - 1 < config.HTTP_MAX_OPEN:
+                self.assertTrue(asyncio.run(_get("/api/small")).out.startswith(b"HTTP/1.0 200"))
+        finally:
+            server.active = a0
+        self.assertEqual(server.dropped - d0, 1)
+
+    def test_time_wait_estimate(self):
+        saved = (server._closes[:], server._nclose, server._now)
+        try:
+            server._closes[:] = [0] * len(server._closes)
+            server._nclose = 0
+            now = [100000]
+            server._now = lambda: now[0]
+            for k in range(3):
+                asyncio.run(_get("/api/small"))
+            self.assertEqual(server.tw(), 3)
+            now[0] += config.LWIP_TIME_WAIT_MS + 1
+            self.assertEqual(server.tw(), 0)
+            for k in range(40):                              # tope: el anillo
+                asyncio.run(_get("/api/small"))
+            self.assertEqual(server.tw(), len(server._closes))
+            self.assertIn("tw", server.stats())
+        finally:
+            server._closes[:], server._nclose, server._now = saved
+
     def test_pause_resume(self):
         scanner.pause()
         self.assertTrue(scanner._paused)

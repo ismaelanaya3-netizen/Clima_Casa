@@ -32,7 +32,7 @@ Uso (desde la raíz del repo):
                                       (en modo seguro; al final arranca la app)
   python tools/deploy.py sync         un envío ahora (SYNC_MODE: en vivo o reinicio)
                                       y abre el monitor serial para ver el resultado
-  python tools/deploy.py tlstest [--load http://192.168.1.5]
+  python tools/deploy.py tlstest [--load http://192.168.1.6] [--path apps|tg|all|head] [--gate]
                                       prueba de TLS en vivo SIN reiniciar (20 HTTPS
                                       con WiFi+BLE+web); --load simula el dashboard
                                       (ver tools/devtests.py)
@@ -324,6 +324,11 @@ def main():
     ap.add_argument("--bin", default=firmware.BIN, help="firmware: imagen para 0x1000")
     ap.add_argument("--load", metavar="URL", help="tlstest: carga tipo dashboard contra"
                     " http://<ip> de la tarjeta durante la prueba")
+    ap.add_argument("--path", choices=("apps", "tg", "all", "head"),
+                    help="tlstest: camino (apps = Apps Script, 2 saltos; tg = Telegram;"
+                    " all = los dos, 3 saltos; head = HEAD a los hosts de prueba)")
+    ap.add_argument("--gate", action="store_true", help="tlstest: con el gate del envío en"
+                    " vivo (cuenta cuántos envíos irían al modo por reinicio)")
     a = ap.parse_args()
 
     import importlib.util
@@ -373,7 +378,7 @@ def main():
         devtests.memprofile(a.port, enter_safe, leave_safe, mpremote)
     elif a.action == "tlstest":
         import devtests
-        ok = devtests.tlstest(a.port, open_serial, a.load)
+        ok = devtests.tlstest(a.port, open_serial, a.load, path=a.path, gate=a.gate)
         if not a.load:
             print("    (para el peor caso: repetir con --load http://<ip> o con el dashboard"
                   " abierto)")

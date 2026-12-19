@@ -15,6 +15,10 @@
 # montón de Python ya creció, el envío NO se intenta: la misma ventana sale por
 # el modo por reinicio (sr=live_gate), sin contar como fallo ni perder datos.
 # Log: "gate: memoria insuficiente → reinicio".
+# Diagnóstico (0.7.6, sync/conn.py): un fallo dice en qué paso (dns, socket,
+# connect, wrap, handshake, send, response), con ESP-IDF, bloque, sockets web y
+# TIME_WAIT estimados (res["fail"]); un salto que falla por memoria antes de
+# mandar HTTP se reintenta una vez (res["retries"]) y, si sale, no es un fallo.
 # Resultado: /sync_live.json y /api/status → sync.live (también tras reiniciar).
 # El módulo (y post, quiet, tlsctx, memwatch) se descarga al terminar cada envío.
 import asyncio
@@ -44,7 +48,7 @@ def load():
         return None
 
 
-async def _send(store, res, gate=True, dry=None):
+async def _send(store, res, gate=True, dry=None, route=None):
     """El camino del envío en vivo, medido. tlstest lo llama igual (gate=False,
     dry=True): misma secuencia de imports, contexto, búfer, quiet y saltos."""
     from sync import memwatch, post, quiet
@@ -55,7 +59,8 @@ async def _send(store, res, gate=True, dry=None):
         if store is None:
             raise ValueError("sin almacenamiento")
         res.update(await asyncio.wait_for(
-            post.send(store, config.SYNC_DRY_RUN if dry is None else dry, quiet, w, gate=gate),
+            post.send(store, config.SYNC_DRY_RUN if dry is None else dry, quiet, w, gate=gate,
+                      route=route),
             config.SYNC_LIVE_TIMEOUT_S))
     except asyncio.TimeoutError:
         res["ok"], res["error"] = False, "timeout %d s" % config.SYNC_LIVE_TIMEOUT_S
@@ -116,14 +121,21 @@ async def run(reason, agg=None, store=None):
         _save(res)
         what = "GATE" if gated else ("OK" if res.get("ok") else
                                      ("FALLÓ (memoria)" if res.get("mem") else "FALLÓ"))
-        print("[sync] en vivo (%s) %s: %d filas, %d B en %d ms | idf_pre_hs %s, idf_min %d,"
-              " bloque %d, margen vivo %d (cap %d, vivo máx %d), creció %s%s" % (
+        print("[sync] en vivo (%s) %s: %d filas, %d B en %d ms, reintentos %d | idf_pre_hs %s,"
+              " idf_min %d, bloque %d, margen vivo %d (cap %d, vivo máx %d), creció %s%s" % (
                   reason, what, res.get("rows") or 0, res.get("bytes") or 0, res["ms"],
+                  len(res.get("retries") or ()),
                   res.get("idf_pre_hs"), res.get("idf_min") or 0,
                   res.get("idf_largest_min") or 0, res.get("gc_headroom_min") or 0,
                   res.get("gc_cap") or 0, res.get("gc_live_max") or 0, res.get("gc_grew"),
                   (" — " + (res.get("error") or res.get("aborted")))
                   if res.get("error") or gated else ""))
+        f = res.get("fail")
+        if f:
+            log.warn("sync", "en vivo: falló en %s de %s (salto %d): %s; ESP-IDF %d B, bloque %d"
+                     " B (antes %s B), web abiertos %s, TIME_WAIT ~%s", f["step"], f["host"],
+                     f["hop"], f["err"], f["idf"], f["big"], f["big_pre"], f["web_open"],
+                     f["web_tw"])
         if gated:
             log.info("sync", "gate: memoria insuficiente → reinicio (%s)", res["aborted"])
         else:
@@ -134,7 +146,8 @@ async def run(reason, agg=None, store=None):
                 (" — " + res["error"]) if res.get("error") else "")
         from core.lazy import unload
 
-        for m in ("sync.post", "sync.payload", "sync.httpresp", "sync.quiet", "sync.tlsctx",
+        for m in ("sync.post", "sync.conn", "sync.payload", "sync.httpresp", "sync.quiet",
+                  "sync.tlsctx",
                   "sync.memwatch", "sync.live"):
             unload(m)
     if fallback:

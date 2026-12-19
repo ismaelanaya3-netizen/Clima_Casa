@@ -271,7 +271,16 @@ intentarlo: esa ventana salió por el modo por reinicio con `sr=live_gate`, sin
 error ni fallo contado; `aborted` dice por qué) y `mem` (`true` si el fallo fue
 de memoria: montón crecido o ESP-IDF < `SYNC_MEM_FAIL_IDF`; `error` empieza por
 `mem: `). `tlstest`: `pass` = N/N, margen vivo ≥ 6 144 B y 0 crecimientos reales;
-`idf_ok` aparte; `errors` cuenta `MEM` para los fallos de memoria. Con
+`idf_ok` aparte; `errors` cuenta `MEM` para los fallos de memoria. Desde 0.7.6:
+`sync.live` añade `step` y `fail` (si falló: `host`, `step` — `dns`, `socket`,
+`connect`, `wrap`, `handshake`, `send`, `response` —, `hop`, `idf`, `big` (en el
+momento del fallo), `big_pre` (antes del handshake), `web_open`, `web_tw`, `err`),
+`retries` (`[host, paso, errno, bloque]` de cada reintento por memoria) y `hops`
+con un 4.º valor: el bloque mayor de ESP-IDF antes de ese handshake. `tlstest`
+añade `route`, `gate`, `gated`, `live_pct`, `retries`, `retried`, `fail_at`
+(`paso@host` → veces), `last_fail` e `idf_pre_hs_big_min`; con `gate`, `pass` =
+OK + gated = N sin fallos. `web` añade `dropped` (sockets cerrados sin respuesta
+durante un envío) y `tw` (PCB web estimados en TIME_WAIT). Con
 `SYNC_DRY_RUN = False`, un paso del modo envío por reinicio es `apps_script` con
 `post` = el mismo resultado.
 

@@ -76,6 +76,23 @@ class TestMatcher(unittest.TestCase):
     def test_tls_order(self):
         m = console.Matcher()
         self.assertEqual(feed(m, b"xx\r" + console.TOKEN_TLS + b"\r"), ["tls"])
+        self.assertEqual(console.tls_opts(m.tls_args), (None, False))
+
+    def test_tls_options(self):
+        import devtests
+        # 0.7.6: deploy.py tlstest --path/--gate → letras tras la orden
+        for path, gate in ((None, False), ("apps", False), ("tg", True), ("all", True),
+                           ("head", False), (None, True)):
+            m = console.Matcher()
+            self.assertEqual(feed(m, b"zz\r" + devtests.order(path, gate) + b"\r"), ["tls"])
+            self.assertEqual(console.tls_opts(m.tls_args), (path, gate))
+        m = console.Matcher()                                # sin terminador: aún no sale
+        self.assertEqual(feed(m, console.TOKEN_TLS + b"ag"), [])
+        self.assertEqual(feed(m, b"#"), ["tls"])
+        self.assertEqual(feed(m, console.TOKEN_SYNC), ["sync"])   # la consola sigue
+        m = console.Matcher()                                # tope de 8 letras
+        self.assertEqual(feed(m, console.TOKEN_TLS + b"a" * 20), ["tls"])
+        self.assertEqual(m.tls_args, b"a" * 8)
 
     def test_ctrl_c_and_noise_do_nothing(self):
         m = console.Matcher()

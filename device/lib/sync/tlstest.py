@@ -4,13 +4,24 @@
 # que el envío en vivo (0.7.4): sync/live._send → sync/post.send, con los mismos
 # imports, el mismo contexto TLS único (sin PEM retenido), el búfer de respuesta
 # reservado tras el primer handshake, quiet en cada handshake y la medición de
-# sync/memwatch.py. Diferencias: sin datos (dry=True) y sin gate (mide aunque no
-# alcance, para saber por cuánto). Cada intento es:
+# sync/memwatch.py. Diferencias: sin datos (dry=True) y, salvo --gate, sin gate
+# (mide aunque no alcance, para saber por cuánto). Cada intento es:
 #   - con APPS_SCRIPT_URL en secrets.py: POST de prueba {"token", "test": true} y
 #     la redirección (2 handshakes; Code.gs no escribe nada);
 #   - sin ella: HEAD / a los hosts de config.SYNC_TEST_HOSTS (3 handshakes).
+# Camino (route, 0.7.6; deploy.py tlstest --path): apps (Apps Script, 2 saltos),
+# tg (Telegram, 1 salto, CA godaddy: el de las alertas), all (los dos, 3 saltos
+# con cambio de CA) o head; sin elegir, como arriba. Cada camino se informa aparte
+# (una corrida por camino). Con --gate (gate=True) el gate actúa como en el envío
+# en vivo: cuenta cuántos envíos se habrían ido al modo por reinicio ("gated").
+# Diagnóstico (0.7.6, sync/conn.py): cada fallo dice en qué paso (dns, socket,
+# connect, wrap, handshake, send, response) y host, con ESP-IDF libre y bloque en
+# ese momento, sockets web abiertos y PCB web estimados en TIME_WAIT; un salto que
+# falla por memoria se reintenta una vez ("retried": reintentos que salieron).
 # Criterio final (0.7.5): N/N OK, margen VIVO de Python (gc_headroom_min) ≥
 # TLS_HEADROOM_MIN (6 KB) y 0 crecimientos reales (gc_grew y health.growths).
+# Con gate: los "gated" no son fallos (esa ventana iría por reinicio, sin perder
+# datos): pasa con ok + gated = N; se informa el % que habría salido en vivo.
 # Aparte, idf_ok: ESP-IDF mínimo ≥ TLS_IDF_MIN, bloque ≥ TLS_BIG_MIN y antes de
 # cada handshake ≥ config.SYNC_LIVE_PRE_HS_MIN (para calibrar el gate).
 # Fallos TLS con el montón crecido o ESP-IDF < SYNC_MEM_FAIL_IDF: "MEM".
@@ -68,7 +79,8 @@ def _kind(err):
     return err.split("(")[0].split(":")[0][:24]
 
 
-_MIN = ("idf_free_min", "idf_largest_min", "gc_free_min", "gc_headroom_min", "idf_pre_hs_min")
+_MIN = ("idf_free_min", "idf_largest_min", "gc_free_min", "gc_headroom_min", "idf_pre_hs_min",
+        "idf_pre_hs_big_min")
 
 
 def _merge(st, m):
@@ -91,16 +103,33 @@ def _ge(st, k, lim):
 def _pass(st, n):
     """Criterio final (0.7.5): N/N, margen vivo ≥ TLS_HEADROOM_MIN y 0 crecimientos
     reales. Lo de ESP-IDF va aparte (idf_ok): si los N pasaron, alcanzó."""
-    return (st["done"] == n and st["ok"] == n and _ge(st, "gc_headroom_min", TLS_HEADROOM_MIN)
+    return (st["done"] == n and st["ok"] + st["gated"] == n and (st["gate"] or st["ok"] == n)
+            and _ge(st, "gc_headroom_min", TLS_HEADROOM_MIN)
             and st["gc_grew"] == 0 and st["growths"] == 0)
 
 
 def _idf_ok(st):
     return (_ge(st, "idf_free_min", TLS_IDF_MIN) and _ge(st, "idf_largest_min", TLS_BIG_MIN)
-            and _ge(st, "idf_pre_hs_min", config.SYNC_LIVE_PRE_HS_MIN))
+            and _ge(st, "idf_pre_hs_min", config.SYNC_LIVE_PRE_HS_MIN)
+            and _ge(st, "idf_pre_hs_big_min", config.SYNC_LIVE_PRE_HS_BIG_MIN))
 
 
-async def run(n=N):
+def _note(st, r):
+    """Gate, reintentos y dónde falló (0.7.6)."""
+    if r.get("aborted"):
+        st["gated"] += 1                 # con gate: iría por reinicio, sin error
+    rt = r.get("retries") or ()
+    st["retries"] += len(rt)
+    if rt and r.get("ok"):
+        st["retried"] += 1               # salió gracias al reintento
+    f = r.get("fail")
+    if f:
+        k = "%s@%s" % (f["step"], f["host"])
+        st["fail_at"][k] = st["fail_at"].get(k, 0) + 1
+        st["last_fail"] = f
+
+
+async def run(n=N, route=None, gate=False):
     global running, state
     if running:
         return
@@ -119,6 +148,9 @@ async def run(n=N):
     cap0 = memwatch.cap()
     state = {"running": True, "n": n, "done": 0, "ok": 0, "errors": {},
              "verify": config.SYNC_TLS_VERIFY, "path": "live", "mode": None,
+             "route": route, "gate": gate, "gated": 0, "retries": 0, "retried": 0,
+             "fail_at": {}, "last_fail": None, "idf_pre_hs_big_min": None,
+             "gate_big": config.SYNC_LIVE_PRE_HS_BIG_MIN,
              "idf_free_before": f0, "idf_largest_before": b0, "gc_free_before": gc.mem_free(),
              "gc_cap": cap0, "gc_live_before": gc.mem_alloc(),
              "idf_free_min": None, "idf_largest_min": None, "gc_free_min": None,
@@ -130,8 +162,9 @@ async def run(n=N):
              "quiet": {"web_503": config.TLS_WEB_HOLD, "ble_pause": config.TLS_PAUSE_BLE},
              "try": []}
     served0, held0, grow0 = server.served, server.held, health.growths
-    log.info("tls", "tlstest: %d envíos en vivo de prueba, ESP-IDF libre %d B, bloque %d B,"
-             " montón %d B", n, f0, b0, cap0)
+    log.info("tls", "tlstest: %d envíos en vivo de prueba (%s%s), ESP-IDF libre %d B,"
+             " bloque %d B, montón %d B", n, route or "auto", ", gate" if gate else "", f0, b0,
+             cap0)
     try:
         if not wifi.connected():
             state["abort"] = "sin WiFi"
@@ -139,16 +172,17 @@ async def run(n=N):
         for i in range(n):
             health.risk("tlstest:%d" % i)
             r = {}
-            await live._send(api.store, r, gate=False, dry=True)   # = envío en vivo
+            await live._send(api.store, r, gate=gate, dry=True, route=route)   # = en vivo
             gc.collect()
             health.watch()
             st = state
             st["done"] = i + 1
             st["mode"] = r.get("mode")
             err = r.get("error")
+            _note(st, r)
             if r.get("ok"):
                 st["ok"] += 1
-            else:
+            elif not r.get("aborted"):
                 k = _kind(err or "?")
                 st["errors"][k] = st["errors"].get(k, 0) + 1
             ms = r.get("ms") or 0
@@ -166,15 +200,24 @@ async def run(n=N):
             if len(st["try"]) > 6:         # el detalle completo va por el serial
                 st["try"].pop(0)
             pg, pi = r["phase_gc"], r["phase_idf"]
-            print("[tlstest] %d/%d %s %s %d ms saltos=%s | idf_pre_hs=%s idf_min=%d"
+            f = r.get("fail")
+            print("[tlstest] %d/%d %s %s %d ms saltos=%s bloques=%s reint=%d | idf_pre_hs=%s"
+                  " idf_min=%d"
                   " big_min=%d | gc cap=%d vivo_max=%d margen=%d asign_max=%d creció=%s"
                   " (viejo gc_min=%d) | fases gc=%d/%d/%d idf=%d/%d/%d web=%d" % (
-                      i + 1, n, r.get("mode"), "OK" if r.get("ok") else err, ms,
-                      [h[1] for h in r.get("hops") or ()], r.get("idf_pre_hs_min"),
+                      i + 1, n, r.get("mode"), "OK" if r.get("ok") else (
+                          "GATE " + r["aborted"] if r.get("aborted") else err), ms,
+                      [h[1] for h in r.get("hops") or ()], [h[3] for h in r.get("hops") or ()],
+                      len(r.get("retries") or ()), r.get("idf_pre_hs_min"),
                       r["idf_free_min"], r["idf_largest_min"], r["gc_cap"], r["gc_live_max"],
                       r["gc_headroom_min"], r["gc_alloc_max"], r.get("gc_grew"),
                       r["gc_free_min"], pg[0], pg[1], pg[2], pi[0], pi[1], pi[2],
                       st["http_served"]))
+            if f:
+                print("[tlstest]   falló en %s de %s (salto %d): %s | ESP-IDF %d B, bloque %d B"
+                      " (antes del handshake %s B) | web abiertos %s, en TIME_WAIT ~%s" % (
+                          f["step"], f["host"], f["hop"], f["err"], f["idf"], f["big"],
+                          f["big_pre"], f["web_open"], f["web_tw"]))
             r = None
             _save()
             health.feed()
@@ -188,20 +231,26 @@ async def run(n=N):
         st["ms_avg"] = st["ms_sum"] // st["done"] if st["done"] else None
         st["pass"] = _pass(st, n)
         st["idf_ok"] = _idf_ok(st)
-        st["criterion"] = ("%d/%d OK, margen vivo de Python >= %d B, 0 crecimientos reales"
+        st["live_pct"] = st["ok"] * 100 // st["done"] if st["done"] else None
+        st["criterion"] = ("%s, margen vivo de Python >= %d B, 0 crecimientos reales"
                            " (aparte, idf_ok: ESP-IDF >= %d B, bloque >= %d B, antes del"
-                           " handshake >= %d B)" % (n, n, TLS_HEADROOM_MIN, TLS_IDF_MIN,
-                                                    TLS_BIG_MIN, config.SYNC_LIVE_PRE_HS_MIN))
+                           " handshake >= %d B y bloque >= %d B)" % (
+                               "OK + gate = %d, 0 fallos" % n if gate else "%d/%d OK" % (n, n),
+                               TLS_HEADROOM_MIN, TLS_IDF_MIN, TLS_BIG_MIN,
+                               config.SYNC_LIVE_PRE_HS_MIN, config.SYNC_LIVE_PRE_HS_BIG_MIN))
         _save()
         print("[tlstest] FIN " + json.dumps(st))
-        log.info("tls", "tlstest: %d/%d OK, antes del handshake %s B, ESP-IDF mín %s B,"
-                 " margen vivo %s B, creció %d, %s", st["ok"], n, st["idf_pre_hs_min"],
-                 st["idf_free_min"], st["gc_headroom_min"], st["gc_grew"],
+        log.info("tls", "tlstest %s%s: %d/%d OK, gate %d, reintentos OK %d, fallos en %s, antes"
+                 " del handshake %s B (bloque %s B), margen vivo %s B, creció %d, %s",
+                 st["mode"] or route, " gate" if gate else "", st["ok"], n, st["gated"],
+                 st["retried"], st["fail_at"] or "-", st["idf_pre_hs_min"],
+                 st["idf_pre_hs_big_min"], st["gc_headroom_min"], st["gc_grew"],
                  "PASA" if st["pass"] else "NO PASA")
         running = False
         state = None                     # el resultado queda en /tlstest.json
         from core.lazy import unload
 
-        for m in ("sync.tlstest", "sync.live", "sync.post", "sync.payload", "sync.httpresp",
+        for m in ("sync.tlstest", "sync.live", "sync.post", "sync.conn", "sync.payload",
+                  "sync.httpresp",
                   "sync.tlsctx", "sync.memwatch", "sync.quiet"):
             unload(m)

@@ -42,6 +42,7 @@ if not _had_wifi:
     sys.modules["system.wifi"] = _w
     system.wifi = _w
 from sync import trigger  # noqa: E402
+from sync import tlstest  # noqa: E402
 
 if not _had_wifi:
     sys.modules.pop("system.wifi", None)
@@ -74,7 +75,7 @@ class TestLive(unittest.TestCase):
             res.pop("error", None)
             res["aborted"] = aborted
 
-        async def fake_send(store, dry, quiet=None, watch=None, gate=False):
+        async def fake_send(store, dry, quiet=None, watch=None, gate=False, route=None):
             self.calls.append((store, dry, quiet is not None, watch is not None, gate))
             return dict(res)
         post.send = fake_send
@@ -135,6 +136,32 @@ class TestLive(unittest.TestCase):
         asyncio.run(go())
         self.assertEqual(len(started), 1)
         self.assertEqual(len(self.went), 1)                 # en vivo: sin reinicio
+
+
+class TestTlstestSummary(unittest.TestCase):
+    """0.7.6: gate, reintentos y dónde falló, por corrida."""
+
+    def st(self, gate):
+        return {"done": 0, "ok": 0, "gate": gate, "gated": 0, "retries": 0, "retried": 0,
+                "fail_at": {}, "last_fail": None, "gc_headroom_min": 7000, "gc_grew": 0,
+                "growths": 0}
+
+    def test_note_and_pass(self):
+        f = {"step": "wrap", "host": "api.telegram.org", "hop": 3}
+        for gate in (False, True):
+            st = self.st(gate)
+            for r in ({"ok": True}, {"ok": True, "retries": [["a", "wrap", 12, 9000]]},
+                      {"ok": False, "aborted": "idf_pre_hs"}):
+                tlstest._note(st, r)
+                st["ok"] += 1 if r["ok"] else 0
+            st["done"] = 3
+            self.assertEqual((st["gated"], st["retries"], st["retried"]), (1, 1, 1))
+            self.assertEqual(tlstest._pass(st, 3), gate)     # sin gate, abortar = no pasa
+            tlstest._note(st, {"ok": False, "error": "OSError(12)", "fail": f})
+            self.assertEqual(st["fail_at"], {"wrap@api.telegram.org": 1})
+            self.assertIs(st["last_fail"], f)
+            st["done"] = 4
+            self.assertFalse(tlstest._pass(st, 4))           # un fallo real: no pasa
 
 
 class TestMemwatch(unittest.TestCase):

@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.7.5-mpy"
+FW_VERSION = "0.7.6-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -143,6 +143,13 @@ HTTP_PORT = 80
 HTTP_MAX_CONN = 1         # respuestas a la vez; otra petición recibe 503 (memoria ESP-IDF)
 HTTP_MAX_OPEN = 2         # sockets abiertos (incl. preconexiones del navegador); más → se cierran
 HTTP_TIMEOUT_S = 3        # para recibir la petición completa
+# Durante un envío en vivo (hold, 0.7.6): sockets web abiertos como mucho (más →
+# se cierran sin respuesta) y plazo corto para leer la petición antes del 503.
+WEB_SYNC_MAX_OPEN = 2
+WEB_SYNC_READ_S = 1
+# TIME_WAIT de lwIP = 2 × CONFIG_LWIP_TCP_MSL (sdkconfig.board: 5000 desde 0.7.6;
+# antes 60000 → 120 s). Solo para estimar PCB en TIME_WAIT (web.server.tw()).
+LWIP_TIME_WAIT_MS = 10000
 HTTP_CHUNK = 384          # bytes por escritura (ver el freno por memoria en web/server.py)
 HTTP_PACE_MS = 0          # pausa extra entre trozos (el freno por memoria ya regula)
 HTTP_IDF_FLOOR = 5120     # ESP-IDF libre que una respuesta nunca debe perforar: un trozo
@@ -226,7 +233,7 @@ SYNC_DRY_RUN = True         # True: sin datos (prueba TLS / POST de prueba a App
 # hasta 0.7.2. "live": sin reiniciar (sync/live.py): POST por partes, respuesta en
 # un búfer fijo, un SSLContext para Apps Script y su redirección, quiet durante
 # cada handshake; tras SYNC_LIVE_FAILS_MAX fallos seguidos, respaldo por reinicio.
-# Pasar a "live" solo si tools/deploy.py tlstest PASA (margen vivo ≥ 8 KB, sin crecer).
+# Pasar a "live" solo si tools/deploy.py tlstest PASA (20/20, margen vivo ≥ 6 KB, sin crecer).
 SYNC_MODE = "reboot"
 SYNC_LIVE_TIMEOUT_S = 45    # tope de un envío en vivo (POST + redirección)
 SYNC_LIVE_FAILS_MAX = 2     # fallos seguidos antes del respaldo por reinicio
@@ -242,6 +249,12 @@ SYNC_MEM_FAIL_IDF = 8192    # fallo TLS con ESP-IDF mínimo < esto (o montón cr
 # (0.7.4: un handshake falló con 28 152 B libres; con 32 032 B entró justo.)
 SYNC_LIVE_PRE_HS_MIN = 36864
 SYNC_LIVE_PRE_HS_BIG_MIN = 18432
+# Reintento (0.7.6): un salto que falla por memoria antes de mandar HTTP (socket,
+# connect, wrap_socket o handshake) se repite UNA vez tras esto y gc.collect().
+SYNC_LIVE_RETRY_MS = 500
+# Telegram (alertas): host y CA. tlstest prueba este camino aparte (0.7.6).
+SYNC_TG_HOST = "api.telegram.org"
+SYNC_TG_CA = "godaddy"
 SYNC_TEST_HOSTS = (         # (host, archivo de CA raíz en /certs sin .pem)
     ("script.google.com", "gts"),
     ("script.googleusercontent.com", "gts"),

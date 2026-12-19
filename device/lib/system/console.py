@@ -11,7 +11,10 @@
 # puede detener la app con Ctrl-C:
 #   TOKEN_SAFE → crea /safemode y reinicia (modo seguro)
 #   TOKEN_SYNC → un envío: en vivo o reiniciando en modo envío (SYNC_MODE)
-#   TOKEN_TLS  → prueba de TLS en vivo sin reiniciar (sync/tlstest.py)
+#   TOKEN_TLS  → prueba de TLS en vivo sin reiniciar (sync/tlstest.py). Desde
+#                0.7.6 puede seguirle hasta 8 letras de opciones, hasta "\r",
+#                "\n" o "#": a (Apps Script), t (Telegram), b (los dos), h (HEAD
+#                a SYNC_TEST_HOSTS), g (con gate). Sin letras: como antes.
 # 0.7.4: al aceptar una orden imprime "[console] orden <x> aceptada" (deploy.py
 # deja de repetirla al verla). Las repeticiones de sync/tls mientras hay un envío
 # en vivo o tlstest en curso, o durante ORDER_COOLDOWN_MS, se ignoran: solo suman
@@ -34,12 +37,21 @@ class Matcher:
         self.rx = 0
         self.ctrl_c = 0
         self.dup = 0           # órdenes repetidas ignoradas
+        self.args = None       # opciones de tls mientras llegan
+        self.tls_args = b""    # opciones de la última orden tls
 
     def byte(self, b):
         """Procesa un byte; devuelve "safe", "sync", "tls" o None."""
         self.rx += 1
         if b == 3:
             self.ctrl_c += 1
+        if self.args is not None:        # opciones tras TOKEN_TLS (0.7.6)
+            if 97 <= b <= 122 and len(self.args) < 8:
+                self.args.append(b)
+                return None
+            self.tls_args, self.args = bytes(self.args), None
+            self.idx = [0] * len(self.tokens)
+            return "tls"
         found = None
         for i in range(len(self.tokens)):
             tok, name = self.tokens[i]
@@ -52,6 +64,9 @@ class Matcher:
             else:
                 j = 1 if tok[0] == b else 0
             self.idx[i] = j
+        if found == "tls":
+            self.args = bytearray()      # la orden sale con su terminador
+            return None
         return found
 
 
@@ -105,6 +120,13 @@ def accept(what, now_ms):
     return True
 
 
+def tls_opts(a):
+    """Letras tras TOKEN_TLS → (camino o None, gate)."""
+    routes = {97: "apps", 116: "tg", 98: "all", 104: "head"}
+    r = [routes[c] for c in a if c in routes]
+    return (r[0] if r else None), 103 in a
+
+
 def act(what):
     """Ejecuta una orden recibida por la UART (safe y sync por reinicio no retornan)."""
     import time
@@ -118,7 +140,8 @@ def act(what):
         import asyncio
 
         from sync import tlstest
-        asyncio.create_task(tlstest.run())
+        route, gate = tls_opts(matcher.tls_args)
+        asyncio.create_task(tlstest.run(route=route, gate=gate))
         return
     event("uart_" + what, "orden de tools/deploy.py")
     if what == "safe":

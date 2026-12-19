@@ -1,4 +1,6 @@
 # post.py — Envío a Apps Script (commit C, 0.7.3; 0.7.4): el protocolo, sin política.
+# La conexión (por pasos, con diagnóstico y reintento por memoria) está en
+# sync/conn.py (0.7.6).
 # Lo usan el envío en vivo (sync/live.py, modo normal con BLE y web) y el modo
 # envío por reinicio (sync/runner.py con SYNC_DRY_RUN = False).
 #
@@ -27,17 +29,17 @@
 #     por el modo por reinicio.
 # Sin datos reales (dry=True): POST {"token": …, "test": true}, que Code.gs
 # valida sin escribir. Sin APPS_SCRIPT_URL en secrets.py, HEAD / a los hosts de
-# config.SYNC_TEST_HOSTS (solo prueba TLS).
-import asyncio
+# config.SYNC_TEST_HOSTS (solo prueba TLS). tlstest elige además el camino
+# (route, 0.7.6): Apps Script (2 saltos), Telegram (1, otra CA) o los dos (3).
 import json
 import time
 
 import config
 from core import timeutil
 from sync import tlsctx
+from sync.conn import Abort, Conn, Out, hop, resolve  # noqa: F401 (pruebas, runner)
 
 CA = "gts"
-PORT = 443
 _HOSTS = ("script.google.com", "script.googleusercontent.com")
 
 
@@ -68,152 +70,16 @@ def host_ok(host):
     return host in _HOSTS or host.endswith(".googleusercontent.com")
 
 
-# ---------------------------------------------------------------- HTTP
-
-class Out:
-    """Escritura por partes a través de un bytearray fijo."""
-
-    def __init__(self, w, buf):
-        self.w, self.buf, self.n, self.sent = w, buf, 0, 0
-
-    async def put(self, data):
-        if isinstance(data, str):
-            data = data.encode()
-        mv = memoryview(data)
-        size = len(self.buf)
-        while len(mv):
-            k = min(len(mv), size - self.n)
-            self.buf[self.n:self.n + k] = mv[:k]
-            self.n += k
-            mv = mv[k:]
-            if self.n == size:
-                await self.flush()
-
-    async def flush(self):
-        if self.n:
-            self.w.write(memoryview(self.buf)[:self.n])
-            await self.w.drain()
-            self.sent += self.n
-            self.n = 0
-
-
-async def resolve(host):
-    """DNS con reintentos (OSError(-202) = EAI_FAIL de lwIP). open_connection
-    resuelve otra vez, pero ya de la caché de lwIP."""
-    import socket
-
-    n = config.SYNC_DNS_TRIES
-    for i in range(n):
-        try:
-            socket.getaddrinfo(host, PORT, 0, socket.SOCK_STREAM)
-            return i + 1
-        except OSError as e:
-            if i + 1 == n:
-                raise OSError("dns: %r tras %d intentos" % (e, n)) from None
-            await asyncio.sleep_ms(config.SYNC_DNS_RETRY_MS)
-
-
-class Abort(Exception):
-    """El envío no se intenta: no hay memoria para un handshake (0.7.4)."""
-
-
-class Conn:
-    """Lo que comparten los saltos de UN envío: el contexto TLS (uno, creado una
-    vez), el búfer fijo de respuesta (se reserva tras el primer handshake),
-    quiet, la medición y el control previo al handshake (gate)."""
-
-    def __init__(self, quiet=None, watch=None, gate=False):
-        self.quiet, self.watch, self.gate = quiet, watch, gate
-        self.ctx = None
-        self.held = False
-        self._buf = self._resp = None
-
-    async def hold(self):
-        """quiet desde la PRIMERA conexión hasta el final de la última respuesta
-        (0.7.5): la web no atiende nada durante todo el envío."""
-        if self.quiet is not None and not self.held:
-            await self.quiet.begin()
-            self.held = True
-
-    def release(self):
-        if self.held:
-            self.quiet.end()
-            self.held = False
-
-    def bufs(self):
-        """(búfer de lectura/escritura, httpresp.Resp): fijos, reservados tras el
-        primer handshake y reutilizados en los saltos siguientes."""
-        if self._buf is None:
-            from sync import httpresp
-
-            self._buf = bytearray(config.SYNC_LIVE_RESP_B)
-            self._resp = httpresp.Resp()
-        self._resp.reset()
-        return self._buf, self._resp
-
-    def check(self, host):
-        """Justo antes del handshake: mide ESP-IDF (idf_pre_hs) y, con gate,
-        aborta SIN intentarlo si no alcanza o si el montón de Python ya creció."""
-        w = self.watch
-        if w is None:
-            return
-        f, b = w.pre_handshake()
-        if not self.gate:
-            return
-        if w.grown():
-            raise Abort("el montón de Python creció (%d) antes de %s" % (w.grown(), host[:24]))
-        if f < config.SYNC_LIVE_PRE_HS_MIN or b < config.SYNC_LIVE_PRE_HS_BIG_MIN:
-            raise Abort("idf_pre_hs %d (bloque %d) < %d (%d) antes de %s" % (
-                f, b, config.SYNC_LIVE_PRE_HS_MIN, config.SYNC_LIVE_PRE_HS_BIG_MIN, host[:24]))
-
-
-async def hop(c, host, method, path, body=None):
-    """Una petición HTTP/1.0 por TLS con c.ctx. body: None o (largo, async fn(out)).
-    → (estado, httpresp.Resp, bytes enviados, ms)."""
-    t = time.ticks_ms()
-    await resolve(host)
-    r = w = None
-    try:
-        await c.hold()
-        if c.watch is not None:
-            c.watch.phase(1)             # conexión + handshake
-        c.check(host)
-        r, w = await asyncio.open_connection(host, PORT, ssl=c.ctx or True,
-                                             server_hostname=host)
-        first = ("%s %s HTTP/1.0\r\nHost: %s\r\n" % (method, path, host)).encode()
-        w.write(first)
-        await w.drain()                  # aquí corre el handshake
-        if c.watch is not None:
-            c.watch.phase(2)             # petición + respuesta
-        buf, resp = c.bufs()
-        out = Out(w, buf)
-        if body is None:
-            await out.put("Connection: close\r\n\r\n")
-        else:
-            await out.put("Content-Type: application/json\r\nContent-Length: %d\r\n"
-                          "Connection: close\r\n\r\n" % body[0])
-            await body[1](out)
-        await out.flush()
-        sent = len(first) + out.sent
-        from sync import httpresp
-
-        await httpresp.read(r, buf, resp)
-        return resp.status, resp, sent, time.ticks_diff(time.ticks_ms(), t)
-    finally:
-        if w is not None:
-            try:
-                w.close()
-                await w.wait_closed()
-            except Exception:  # noqa: BLE001
-                pass
+def _hop_res(c, res, host, st, sent, ms):
+    res["bytes"] += sent
+    res["hops"].append([host[:16], st, ms, c.big])   # big: bloque antes del handshake
 
 
 async def _apps(c, url, length, write, res):
     """POST + redirección (mismo contexto) → dict JSON de Code.gs."""
     host, path = split_url(url)
     st, resp, sent, ms = await hop(c, host, "POST", path, (length, write))
-    res["bytes"] += sent
-    res["hops"].append([host[:16], st, ms])
+    _hop_res(c, res, host, st, sent, ms)
     loc = resp.location() if st in (301, 302, 303, 307, 308) else None
     if loc:
         host, path = split_url(loc)
@@ -221,8 +87,7 @@ async def _apps(c, url, length, write, res):
         if not host_ok(host):
             raise ValueError("redirección a %s" % host[:32])
         st, resp, sent, ms = await hop(c, host, "GET", path)
-        res["bytes"] += sent
-        res["hops"].append([host[:16], st, ms])
+        _hop_res(c, res, host, st, sent, ms)
     if st != 200:
         raise ValueError("HTTP %d" % st)
     return json.loads(resp.data())
@@ -235,9 +100,51 @@ def _ctx(c, ca, verify):
     c.ctx = tlsctx.get(ca, verify)
 
 
-async def send(store, dry, quiet=None, watch=None, gate=False):
+def _tg_token():
+    try:
+        import secrets
+
+        tok = getattr(secrets, "TELEGRAM_BOT_TOKEN", "") or ""
+    except ImportError:
+        return None
+    return tok if ":" in tok and "ABC" not in tok else None
+
+
+async def _tg(c, verify, res):
+    """Camino de Telegram (alertas; 0.7.6), sin mandar mensajes: otra CA
+    (config.SYNC_TG_CA), así que el contexto de Apps Script se libera antes.
+    Con TELEGRAM_BOT_TOKEN: GET /bot…/getMe (valida el token); sin él: HEAD /."""
+    _ctx(c, config.SYNC_TG_CA, verify)
+    host, tok = config.SYNC_TG_HOST, _tg_token()
+    st, resp, sent, ms = await hop(c, host, "GET" if tok else "HEAD",
+                                   "/bot%s/getMe" % tok if tok else "/")
+    _hop_res(c, res, "telegram" if tok else host, st, sent, ms)
+    if tok and (st != 200 or not resp.data().startswith(b'{"ok":true')):
+        raise ValueError("telegram: HTTP %d" % st)
+
+
+async def _test(c, url, tok, res):
+    """POST de prueba {"token", "test": true}: Code.gs valida sin escribir."""
+    b = json.dumps({"token": tok, "test": True})
+
+    async def write(out):
+        await out.put(b)
+
+    j = await _apps(c, url, len(b), write, res)
+    if not (j.get("ok") and j.get("test")):
+        raise ValueError("apps: %s" % str(j.get("error"))[:40])
+
+
+ROUTES = ("apps", "tg", "all", "head")
+
+
+async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
     """Un lote (o la prueba sin datos). → dict de resultado; nunca lanza.
-    gate=True (envío en vivo): sin memoria para el handshake → res["aborted"]."""
+    gate=True (envío en vivo): sin memoria para el handshake → res["aborted"].
+    route (solo con dry; tlstest, 0.7.6): "apps" (POST de prueba + redirección,
+    2 saltos), "tg" (Telegram, 1 salto, CA godaddy), "all" (los dos: 3 saltos y
+    cambio de CA, como un envío con alerta), "head" (HEAD a SYNC_TEST_HOSTS).
+    None: "apps" si hay APPS_SCRIPT_URL, si no "head"."""
     t = time.ticks_ms()
     res = {"ok": False, "dry": dry, "rows": 0, "bytes": 0, "hops": []}
     verify = config.SYNC_TLS_VERIFY
@@ -245,32 +152,31 @@ async def send(store, dry, quiet=None, watch=None, gate=False):
     try:
         if verify and not timeutil.now_unix():
             raise ValueError("sin hora válida")  # no se valida un certificado sin hora
+        if route is not None and (not dry or route not in ROUTES):
+            raise ValueError("ruta %s (solo en prueba)" % route)
         url, tok = _url()
-        if url is None:
-            if not dry:
-                raise ValueError("falta APPS_SCRIPT_URL / APPS_SCRIPT_TOKEN en secrets.py")
-            res["mode"] = "head"         # sin Apps Script: solo prueba TLS
-            # agrupados por CA: un contexto por CA, el anterior se libera antes
-            for host, ca in sorted(config.SYNC_TEST_HOSTS, key=lambda h: h[1]):
-                _ctx(c, ca, verify)
-                st, _r, sent, ms = await hop(c, host, "HEAD", "/")
-                res["bytes"] += sent
-                res["hops"].append([host[:16], st, ms])
+        if url is None and not dry:
+            raise ValueError("falta APPS_SCRIPT_URL / APPS_SCRIPT_TOKEN en secrets.py")
+        if route is None:
+            route = "head" if url is None else "apps"
+        if url is None and route in ("apps", "all"):
+            raise ValueError("ruta %s: falta APPS_SCRIPT_URL en secrets.py" % route)
+        if dry:
+            res["mode"] = "test" if route == "apps" else route
+            if route == "head":          # sin Apps Script: solo prueba TLS
+                # agrupados por CA: un contexto por CA, el anterior se libera antes
+                for host, ca in sorted(config.SYNC_TEST_HOSTS, key=lambda h: h[1]):
+                    _ctx(c, ca, verify)
+                    st, _r, sent, ms = await hop(c, host, "HEAD", "/")
+                    _hop_res(c, res, host, st, sent, ms)
+            if route in ("apps", "all"):
+                _ctx(c, CA, verify)      # uno para el POST y su redirección
+                await _test(c, url, tok, res)
+            if route in ("tg", "all"):
+                await _tg(c, verify, res)
             res["ok"] = True
             return res
         _ctx(c, CA, verify)              # uno para el POST y su redirección
-        if dry:
-            res["mode"] = "test"
-            b = json.dumps({"token": tok, "test": True})
-
-            async def write(out):
-                await out.put(b)
-
-            j = await _apps(c, url, len(b), write, res)
-            res["ok"] = bool(j.get("ok") and j.get("test"))
-            if not res["ok"]:
-                res["error"] = "apps: %s" % str(j.get("error"))[:40]
-            return res
         res["mode"] = "data"
         from sync.payload import cols, head, row, scan
 
@@ -309,6 +215,9 @@ async def send(store, dry, quiet=None, watch=None, gate=False):
         res["aborted"] = str(e)          # no es un error: no se intentó (gate)
     except Exception as e:  # noqa: BLE001 — OSError(12) sin memoria, ValueError, timeout…
         res["error"] = repr(e)[:80]
+        if c.fail is not None:           # en qué paso y con cuánta memoria/sockets (0.7.6)
+            res["fail"] = c.fail
+            res["step"] = c.fail["step"]
         w = watch
         # Un fallo TLS con el montón crecido o ESP-IDF casi agotado es de MEMORIA,
         # aunque mbedTLS diga "certificate is not correctly signed" (0.7.5).
@@ -318,5 +227,7 @@ async def send(store, dry, quiet=None, watch=None, gate=False):
     finally:
         c.release()                      # la web vuelve a atender
         c.ctx = None
+        if c.retries:
+            res["retries"] = c.retries   # reintentos por memoria (salieron o no)
         res["ms"] = time.ticks_diff(time.ticks_ms(), t)
     return res

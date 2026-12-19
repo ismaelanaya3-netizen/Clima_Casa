@@ -42,7 +42,8 @@ MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rt
 # Bajo demanda: se cargan al usarlos y se descargan (core.lazy) — no cuentan en reposo.
 LAZY = ("system.events", "system.bootinfo", "system.bootview", "core.settings", "core.history", "rtd.setup",
         "web.api_status", "appboot", "ble.capture", "sync.tlsctx", "sync.tlstest", "sync.runner",
-        "system.degraded", "sync.quiet", "sync.memwatch", "sync.post", "sync.payload", "sync.httpresp", "sync.live")
+        "system.degraded", "sync.quiet", "sync.memwatch", "sync.post", "sync.conn", "sync.payload", "sync.httpresp",
+        "sync.live")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))
@@ -131,7 +132,15 @@ class Load(threading.Thread):
                                                           self.worst_ms))
 
 
-def tlstest(port, open_serial, load_url=None, timeout_s=900):
+PATHS = {"apps": b"a", "tg": b"t", "all": b"b", "head": b"h"}
+
+
+def order(path=None, gate=False):
+    """La orden tlstest con sus opciones (0.7.6): TOKEN_TLS + letras + "\r"."""
+    return TOKEN_TLS + (PATHS[path] if path else b"") + (b"g" if gate else b"") + b"\r"
+
+
+def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=False):
     load = None
     if load_url:
         load = Load(load_url)
@@ -149,7 +158,7 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900):
     try:
         while time.time() - t0 < timeout_s and result is None:
             if not started and time.time() - last >= 0.5:
-                s.write(b"\r" + TOKEN_TLS + b"\r")
+                s.write(b"\r" + order(path, gate))
                 last = time.time()
                 if time.time() - t0 > 20:
                     raise SystemExit("La tarjeta no respondió a la orden tlstest: ¿firmware"
@@ -177,7 +186,23 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900):
               " /tlstest.json (si la tarjeta se reinició: deploy.py lasterror).")
         return False
     r = result
-    print("\n=== tlstest: %d/%d OK, errores %s" % (r["ok"], r["n"], r["errors"] or "ninguno"))
+    print("\n=== tlstest %s%s: %d/%d OK, errores %s" % (
+        r.get("mode") or "?", " (con gate)" if r.get("gate") else "", r["ok"], r["n"],
+        r["errors"] or "ninguno"))
+    if "fail_at" in r:                   # 0.7.6
+        print("    reintentos por memoria: %d (salvaron %d envíos); fallos por paso@host: %s"
+              % (r["retries"], r["retried"], r["fail_at"] or "ninguno"))
+        f = r.get("last_fail")
+        if f:
+            print("    último fallo: %s en %s de %s; ESP-IDF %s B, bloque %s B (antes del"
+                  " handshake %s B); web abiertos %s, en TIME_WAIT ~%s" % (
+                      f["err"], f["step"], f["host"], f["idf"], f["big"], f["big_pre"],
+                      f["web_open"], f["web_tw"]))
+        if r.get("gate"):
+            print("    con gate: %d en vivo, %d al modo por reinicio (%s%% en vivo)"
+                  % (r["ok"], r["gated"], r.get("live_pct")))
+        print("    bloque mayor de ESP-IDF antes del handshake, mín: %s B (gate: %s B)"
+              % (r.get("idf_pre_hs_big_min"), r.get("gate_big") or 0))
     print("    ESP-IDF libre: antes %d B, mínimo en handshake %d B (bloque mayor mín %d B)"
           % (r["idf_free_before"], r["idf_free_min"], r["idf_largest_min"]))
     if "gc_headroom_min" in r:          # 0.7.3: margen VIVO (sin basura)
