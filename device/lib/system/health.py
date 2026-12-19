@@ -200,6 +200,11 @@ def _mark(s):
                  s["idf_largest"], s["idf_min_free"])
 
 
+def watch():
+    """¿Creció el montón? Ya, sin esperar a check() (tlstest, envío en vivo)."""
+    _watch_growth(snapshot(False))
+
+
 def check():
     """Llamar cada config.MEM_CHECK_S."""
     global _critical, _idf_low

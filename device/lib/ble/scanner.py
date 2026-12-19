@@ -91,6 +91,34 @@ def _start_scan():
     _scanning = True
 
 
+_paused = False
+
+
+def pause():
+    """Detiene el escaneo (envío TLS en vivo: más tiempo de aire para el WiFi y
+    menos basura en el montón). task() no lo relanza hasta resume()."""
+    global _paused, _scanning
+    if _ble is None or _paused:
+        return
+    _paused = True
+    try:
+        _ble.gap_scan(None)
+    except OSError as e:
+        log.warn("ble", "no se pudo pausar el escaneo: %s", e)
+    _scanning = False
+
+
+def resume():
+    global _paused
+    if not _paused:
+        return
+    _paused = False
+    try:
+        _start_scan()
+    except OSError as e:          # task() lo reintenta (cuenta como reinicio)
+        log.error("ble", "gap_scan al reanudar falló: %s", e)
+
+
 def start(sensor_table, mac_to_slot=None, n_slots=0):
     global _ble, table, per_min, slot_of
     table = sensor_table
@@ -167,7 +195,7 @@ async def task():
         if n >= _TICK_LOOPS:
             n = 0
             _tick()
-        if not _scanning and _ble is not None:
+        if not _scanning and _ble is not None and not _paused:
             stats.restarts += 1
             log.warn("ble", "el escaneo se detuvo; relanzando")
             try:

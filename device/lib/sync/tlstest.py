@@ -5,8 +5,12 @@
 # el bucle. Una tarea muestrea cada 20 ms el ESP-IDF libre y el bloque mayor:
 # el mínimo durante los handshakes es el peor caso real.
 #
-# Criterio (plan 1.29): N/N sin OSError(12) y ESP-IDF libre ≥ TLS_IDF_MIN en el
-# peor momento. Se lanza con `tools/deploy.py tlstest` (orden por la UART).
+# Desde 0.7.1 cada intento corre como el envío en vivo (sync/quiet.py: web en 503,
+# BLE en pausa, gc.collect() antes). Criterio: N/N sin OSError(12); en el peor
+# momento ESP-IDF libre ≥ TLS_IDF_MIN y bloque mayor ≥ TLS_BIG_MIN; libre REAL del
+# montón (gc.mem_free() menos el bloque de ESP-IDF que la 1.23 suma) ≥ TLS_GC_MIN;
+# y el montón sin crecer (health.growths igual).
+# Se lanza con `tools/deploy.py tlstest` (orden por la UART).
 # Resultado: serial ([tlstest] …, al final "[tlstest] FIN {json}"),
 # /api/status → "tlstest" y /tlstest.json (se reescribe tras cada intento: si
 # la tarjeta se cae a mitad, queda hasta dónde llegó; risk=tlstest:<i> en la RTC).
@@ -23,6 +27,8 @@ from system import health, log, wifi
 PATH = "/tlstest.json"
 N = 20
 TLS_IDF_MIN = 16384
+TLS_BIG_MIN = 6144      # el registro TLS más grande del handshake (búfer dinámico)
+TLS_GC_MIN = 8192
 PORT = 443
 running = False
 state = None
@@ -34,7 +40,7 @@ def _low(acc):
         acc[0] = f
     if big < acc[1]:
         acc[1] = big
-    g = gc.mem_free()
+    g = gc.mem_free() - big           # libre real: la 1.23 suma el bloque de ESP-IDF
     if g < acc[2]:
         acc[2] = g
 
@@ -86,7 +92,7 @@ async def run(n=N):
     if running:
         return
     running = True
-    from sync import trigger
+    from sync import quiet, trigger
     from web import server
 
     paused = trigger.paused
@@ -98,8 +104,10 @@ async def run(n=N):
     state = {"running": True, "n": n, "done": 0, "ok": 0, "errors": {}, "verify": verify,
              "idf_free_before": f0, "idf_largest_before": b0, "gc_free_before": gc.mem_free(),
              "idf_free_min": f0, "idf_largest_min": b0, "gc_free_min": gc.mem_free(),
-             "ms_max": 0, "ms_sum": 0, "http_served": 0, "try": []}
-    served0 = server.served
+             "ms_max": 0, "ms_sum": 0, "http_served": 0, "http_held": 0, "growths": 0,
+             "quiet": {"web_503": config.TLS_WEB_HOLD, "ble_pause": config.TLS_PAUSE_BLE},
+             "try": []}
+    served0, held0, grow0 = server.served, server.held, health.growths
     log.info("tls", "tlstest: %d conexiones (verify=%s), ESP-IDF libre %d B, bloque %d B",
              n, verify, f0, b0)
     try:
@@ -114,10 +122,11 @@ async def run(n=N):
             t = time.ticks_ms()
             err = None
             line = ""
+            if verify:
+                tlsctx.ca(ca)            # fuera de la medición: el PEM ya está en RAM
+            await quiet.begin()          # como el envío en vivo
             sam = asyncio.create_task(_sampler(acc, stop))
             try:
-                if verify:
-                    tlsctx.ca(ca)        # fuera de la medición: el PEM ya está en RAM
                 ctx = tlsctx.context(ca, verify)
                 line = await asyncio.wait_for(_one(host, ctx), config.SYNC_TLS_TIMEOUT_S)
                 if not line.startswith("HTTP/"):
@@ -126,11 +135,14 @@ async def run(n=N):
                 err = "timeout"
             except Exception as e:  # noqa: BLE001 — OSError(12) = sin memoria de ESP-IDF
                 err = repr(e)[:60]
+            finally:
+                quiet.end()
             stop[0] = True
             await sam
             ms = time.ticks_diff(time.ticks_ms(), t)
             ctx = None
             gc.collect()
+            health.watch()
             st = state
             st["done"] = i + 1
             if err is None:
@@ -150,6 +162,8 @@ async def run(n=N):
             st["idf_largest_min"] = min(st["idf_largest_min"], acc[1])
             st["gc_free_min"] = min(st["gc_free_min"], acc[2])
             st["http_served"] = server.served - served0
+            st["http_held"] = server.held - held0
+            st["growths"] = health.growths - grow0
             st["try"].append([host[:12], ms, acc[0], acc[1], err])
             if len(st["try"]) > 6:         # el detalle completo va por el serial
                 st["try"].pop(0)
@@ -166,8 +180,11 @@ async def run(n=N):
         st["running"] = False
         st["ms_avg"] = st["ms_sum"] // st["done"] if st["done"] else None
         st["pass"] = (st["done"] == n and st["ok"] == n
-                      and st["idf_free_min"] >= TLS_IDF_MIN)
-        st["criterion"] = "%d/%d OK y ESP-IDF libre >= %d B" % (n, n, TLS_IDF_MIN)
+                      and st["idf_free_min"] >= TLS_IDF_MIN
+                      and st["idf_largest_min"] >= TLS_BIG_MIN
+                      and st["gc_free_min"] >= TLS_GC_MIN and st["growths"] == 0)
+        st["criterion"] = ("%d/%d OK, ESP-IDF libre >= %d B, bloque >= %d B, montón real"
+                           " >= %d B, sin crecer" % (n, n, TLS_IDF_MIN, TLS_BIG_MIN, TLS_GC_MIN))
         _save()
         print("[tlstest] FIN " + json.dumps(st))
         log.info("tls", "tlstest: %d/%d OK, ESP-IDF mín %d B (bloque mín %d B), %s",
@@ -179,3 +196,4 @@ async def run(n=N):
 
         unload("sync.tlstest")           # ~3 KB de código: solo vive durante la prueba
         unload("sync.tlsctx")
+        unload("sync.quiet")

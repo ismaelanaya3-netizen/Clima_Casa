@@ -42,7 +42,7 @@ MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rt
 # Bajo demanda: se cargan al usarlos y se descargan (core.lazy) — no cuentan en reposo.
 LAZY = ("system.events", "system.bootinfo", "system.bootview", "core.settings", "core.history", "rtd.setup",
         "web.api_status", "appboot", "ble.capture", "sync.tlsctx", "sync.tlstest", "sync.runner",
-        "system.degraded")
+        "system.degraded", "sync.quiet")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))

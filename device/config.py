@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.7.0-mpy"
+FW_VERSION = "0.7.1-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -213,6 +213,10 @@ SYNC_MAX_S = 60             # tope TOTAL del modo envío (WDT que no se alimenta
 SYNC_WIFI_TIMEOUT_S = 15
 SYNC_TLS_TIMEOUT_S = 15
 SYNC_TLS_VERIFY = True      # verificar certificados con las CA de /certs/*.pem
+# Envío TLS en vivo (sync/quiet.py, 0.7.1): durante cada handshake la web responde
+# 503 + Retry-After: 5 y el escaneo BLE se pausa (~5 s por envío).
+TLS_WEB_HOLD = True
+TLS_PAUSE_BLE = True
 SYNC_DRY_RUN = True         # fase 3: solo prueba TLS (HEAD /) y cuenta pendientes
 SYNC_TEST_HOSTS = (         # (host, archivo de CA raíz en /certs sin .pem)
     ("script.google.com", "gts"),

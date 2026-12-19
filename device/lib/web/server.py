@@ -7,9 +7,9 @@
 #   de lwIP/WiFi (memoria de ESP-IDF, no del montón de Python) hasta que el
 #   cliente confirma. lwIP acepta hasta ~5,7 KB por conexión de golpe, y con
 #   BLE activo quedan ~10 KB libres. Por eso:
-#     · se responde UNA petición a la vez (config.HTTP_MAX_CONN); si llega otra
-#       mientras tanto recibe 503 + Retry-After (el dashboard reintenta; una
-#       página recibe un HTML que se recarga solo);
+#     · UNA respuesta a la vez (config.HTTP_MAX_CONN); otra petición recibe 503 +
+#       Retry-After (el dashboard reintenta; una página, un HTML que se recarga).
+#       Durante un envío TLS (hold) todo recibe 503 con Retry-After: 5;
 #     · FRENO POR MEMORIA: un trozo (config.HTTP_CHUNK) solo se escribe si el
 #       ESP-IDF libre alcanza HTTP_IDF_FLOOR + 2 × trozo (el dato en lwIP más su
 #       copia en el búfer de WiFi). Si no, se espera a que los ACK devuelvan
@@ -26,14 +26,11 @@
 #       cancela; clientes rechazados y nada servido en HTTP_STALL_S → se
 #       reinicia el servidor; si sigue igual otro HTTP_STALL_S → reinicio
 #       controlado de la tarjeta (why=web_hung).
-#     · sockets abiertos a la vez (incluye los que aún no mandan la petición,
-#       p. ej. las preconexiones del navegador): config.HTTP_MAX_OPEN; uno más se
-#       cierra sin respuesta. La petición se lee con tiempo límite
-#       (config.HTTP_TIMEOUT_S) y el socket se cierra apenas termina la respuesta.
-#     · Se mide el ESP-IDF libre tras cada trozo: stats() → idf_min_resp (mínimo
-#       durante respuestas desde el arranque) e idf_min_last (última respuesta).
-#   En ESP32 no hay SO_LINGER ni SO_SNDBUF; desde 1.23 sí TCP_NODELAY, que se
-#   activa en cada cliente (query.nodelay): el ritmo de envío es la otra palanca.
+#     · sockets abiertos (también preconexiones del navegador): config.HTTP_MAX_OPEN;
+#       uno más se cierra sin respuesta. Petición con plazo HTTP_TIMEOUT_S.
+#     · ESP-IDF libre tras cada trozo: stats() → idf_min_resp (mínimo desde el
+#       arranque) e idf_min_last (última respuesta).
+#   Sin SO_LINGER ni SO_SNDBUF en ESP32; TCP_NODELAY sí (query.nodelay).
 # - Rutas: dict ruta → función(req) que devuelve (status, content_type, body,
 #   headers_extra). body puede ser str/bytes o un ITERABLE de str: entonces se
 #   envía por partes (lotes de ~256 B) sin Content-Length; el cierre de la
@@ -72,6 +69,8 @@ active = 0          # sockets abiertos (leyendo la petición o respondiendo)
 busy = 0            # respuestas en curso (≤ HTTP_MAX_CONN)
 served = 0
 rejected = 0        # 503: ya había una respuesta en curso
+hold = False        # envío TLS en curso: 503 a todo, sin contar como rechazo
+held = 0            # 503 por hold
 refused = 0         # cerradas sin respuesta: demasiados sockets abiertos
 errors = 0
 idf_min_resp = None     # ESP-IDF libre mínimo medido durante respuestas
@@ -267,10 +266,13 @@ async def _read_request(reader):
 
 
 async def _busy(writer, req):
-    """503 mientras hay otra respuesta en curso."""
-    global rejected
-    rejected += 1
-    extra = [("Retry-After", "1"), ("Cache-Control", "no-store")]
+    """503 mientras hay otra respuesta en curso (o un envío TLS: hold)."""
+    global rejected, held
+    if hold:
+        held += 1           # no cuenta para el watchdog (HTTP_STALL_S)
+    else:
+        rejected += 1
+    extra = [("Retry-After", "5" if hold else "1"), ("Cache-Control", "no-store")]
     if req.path.startswith("/api/"):
         await send(writer, 503, "application/json", '{"error":"ocupado"}', extra, gate=False)
     else:
@@ -315,7 +317,7 @@ async def _handle(reader, writer):
         req = await asyncio.wait_for(_read_request(reader), config.HTTP_TIMEOUT_S)
         if req is None:
             return
-        if busy >= config.HTTP_MAX_CONN:
+        if busy >= config.HTTP_MAX_CONN or hold:
             await _busy(writer, req)
             return
         f = _idf_free()
@@ -395,4 +397,4 @@ def stats():
             "active": active, "busy": busy, "idf_min_resp": idf_min_resp,
             "idf_min_last": idf_min_last, "idf_waits": idf_waits, "idf_wait_ms": idf_wait_ms,
             "aborted": aborted, "mem_busy": mem_busy, "wd_cancels": wd_cancels,
-            "restarts": restarts}
+            "restarts": restarts, "held": held}

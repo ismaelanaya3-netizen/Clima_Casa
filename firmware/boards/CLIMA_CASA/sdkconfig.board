@@ -11,3 +11,9 @@ CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 CONFIG_ESP_COREDUMP_CHECKSUM_CRC32=y
 CONFIG_ESP_COREDUMP_MAX_TASKS_NUM=64
+
+# TLS (0.7.1): búferes de mbedTLS por registro en vez de 16,7 + 4,4 KB fijos desde
+# el inicio del handshake (estimado: +15–17 KB de ESP-IDF libre en el pico), y sin
+# guardar el certificado del servidor tras el handshake (~4 KB; no usamos getpeercert).
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+# CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE is not set
