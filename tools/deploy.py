@@ -30,7 +30,7 @@ Uso (desde la raíz del repo):
                                       (pasa por modo seguro y vuelve a la app)
   python tools/deploy.py memprofile   RAM que ocupa cada módulo al importarse
                                       (en modo seguro; al final arranca la app)
-  python tools/deploy.py sync         reinicia en MODO ENVÍO ahora (sin BLE ni web)
+  python tools/deploy.py sync         un envío ahora (SYNC_MODE: en vivo o reinicio)
                                       y abre el monitor serial para ver el resultado
   python tools/deploy.py tlstest [--load http://192.168.1.5]
                                       prueba de TLS en vivo SIN reiniciar (20 HTTPS
@@ -355,12 +355,12 @@ def main():
     elif a.action == "run":
         leave_safe(a.port)
     elif a.action == "sync":
-        print("→ reinicio en modo envío (sync=1 en la RTC)…")
+        print("→ orden de envío (SYNC_MODE \"live\": en vivo; \"reboot\": reinicio en modo envío)…")
         if send_order(a.port, TOKEN_SYNC, b"clima-casa:") != "ok":
             mpremote(a.port, "exec", "--no-follow", SYNC_CODE, check=False, quiet=True)
             time.sleep(1)
-        print("Monitor serial; Ctrl-] para salir. El modo envío dura como mucho"
-              " SYNC_MAX_S y vuelve solo al modo normal.")
+        print("Monitor serial; Ctrl-] para salir. En vivo: línea \"[sync] en vivo …\". Por"
+              " reinicio: dura como mucho SYNC_MAX_S y vuelve solo al modo normal.")
         subprocess.run([sys.executable, "-m", "mpremote", "connect", a.port, "resume", "repl"])
     elif a.action == "logs":
         print("Monitor serial; Ctrl-] para salir. Lo que escribas (Ctrl-C incluido) la app"

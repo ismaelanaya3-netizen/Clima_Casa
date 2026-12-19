@@ -169,6 +169,42 @@ modo envío por reinicio y se anotan `errors`, `idf_free_min`, `idf_largest_min`
 `gc_free_min` y `growths`. El commit C deja además el reinicio como respaldo: si
 el envío en vivo falla dos veces seguidas, esa hora se envía por reinicio.
 
+### Medición de Python en 0.7.3 y envío en vivo (commit C)
+
+Con 0.7.2 `tlstest` pasó 20/20 sin pánico (ESP-IDF mínimo 15 780 B sin carga y
+18 576 B con carga), pero la métrica de Python (`gc_free_min` ≈ 3,2–3,4 KB) estaba
+inflada: contaba basura —entre otras, las listas del propio muestreo cada 20 ms— y
+restaba un bloque de ESP-IDF leído en otro momento que el de `gc.mem_free()`. La
+basura no hace crecer el montón (la 1.23 crece solo si una asignación falla TRAS
+recolectar). Desde 0.7.3 (`sync/memwatch.py`):
+
+| Campo | Qué es |
+|---|---|
+| `gc_cap` | capacidad del montón (vivo + libre real) en reposo, con el bloque de ESP-IDF leído antes y después de `mem_free()` |
+| `gc_alloc_max` | máximo asignado SIN recolectar (incluye basura) |
+| `gc_live_max` | máximo VIVO: `gc.collect()` cada ~100 ms y en cada cambio de fase |
+| `gc_headroom_min` | `gc_cap − gc_live_max`: **lo que decide** (≥ 8 192 B) |
+| `gc_free_min` | la métrica vieja, solo para comparar |
+| `phase_gc_max` / `phase_idf_max` | consumo por fase (Python vivo / ESP-IDF): contexto+CA, conexión+handshake, respuesta |
+
+Criterio de `tlstest` 0.7.3: 20/20, ESP-IDF ≥ 16 384 B, bloque ≥ 6 144 B, margen
+vivo ≥ 8 192 B y `growths` = 0.
+
+**Envío en vivo (desactivado por defecto).** `config.SYNC_MODE = "reboot"` deja
+todo como en 0.7.2. Con `"live"` (solo `config.py`: se sube con `deploy.py`, sin
+reflashear) el envío horario corre sin reiniciar (`sync/live.py` + `sync/post.py`):
+POST a Apps Script por partes (el lote se recorre dos veces desde la flash: una
+para el `Content-Length`, otra para mandarlo por un búfer fijo de
+`SYNC_LIVE_CHUNK_B`), respuesta con `readinto` en un búfer fijo de
+`SYNC_LIVE_RESP_B`, un solo `SSLContext` para `script.google.com` y su
+redirección a `script.googleusercontent.com`, `quiet` durante cada handshake. Tras
+`SYNC_LIVE_FAILS_MAX` (2) fallos seguidos se reinicia en modo envío
+(`sr=live_fallback`); el contador vive en RAM, así que el envío siguiente vuelve a
+intentar en vivo. Con `SYNC_DRY_RUN = True` el envío en vivo manda
+`{"token":…, "test": true}` (Code.gs lo valida sin escribir); sin
+`APPS_SCRIPT_URL` en `secrets.py`, HEAD a los hosts de prueba. Resultado en
+`/api/status` → `sync.live` y `/sync_live.json`.
+
 ### mbedTLS del firmware propio (0.7.1 → 0.7.2)
 
 | Opción | Valor | Efecto estimado en el handshake |

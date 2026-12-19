@@ -12,6 +12,10 @@
 #   - urgente (alertas, fase 5): request_urgent(), como mucho uno cada
 #     config.SYNC_URGENT_MIN_S. La histéresis del umbral va en el evaluador de
 #     alertas (fase 5), para que un valor que oscila no dispare otra petición.
+#
+# 0.7.3: config.SYNC_MODE = "live" manda lo mismo SIN reiniciar (sync/live.py),
+# con respaldo por reinicio tras config.SYNC_LIVE_FAILS_MAX fallos seguidos.
+# "reboot" (por defecto) se comporta como hasta 0.7.2.
 import config
 from system import health, log, rtcstate, wifi
 
@@ -41,13 +45,34 @@ def load_last():
                  s.get("idf_largest"), (s.get("detail") or "")[:48])
 
 
-paused = False      # modo degradado (ciclo de reinicios): sin modo envío
+paused = False      # modo degradado (ciclo de reinicios) o tlstest: sin envíos
+live_busy = False   # envío en vivo en curso
+live_fails = 0      # envíos en vivo fallidos seguidos (RAM: el reinicio lo pone en 0)
+live_last = None    # resultado del último envío en vivo de este arranque
 
 
 def _go(reason, **extra):
     extra = {k: v for k, v in extra.items() if v is not None}
     log.warn("sync", "reinicio en modo envío (%s)", reason)
     health.restart("sync_req", sync=1, sr=reason, **extra)
+
+
+def _send(reason, agg=None, **extra):
+    """Envía según config.SYNC_MODE: en vivo (tarea asyncio) o por reinicio."""
+    if config.SYNC_MODE == "live":
+        if live_busy:
+            log.info("sync", "envío %s omitido: ya hay uno en vivo en curso", reason)
+            return False
+        import asyncio
+
+        from sync import live
+
+        if extra:
+            rtcstate.update(**extra)
+        asyncio.create_task(live.run(reason, agg))
+        return True
+    _go(reason, ag=agg.dump() if agg is not None else None, **extra)
+    return True
 
 
 def after_record(rec_ts, agg=None):
@@ -60,8 +85,7 @@ def after_record(rec_ts, agg=None):
         return False
     if (rec_ts + config.AGG_WINDOW_S) % config.SYNC_EVERY_S:
         return False
-    _go("hourly", ag=agg.dump() if agg is not None else None)
-    return True
+    return _send("hourly", agg)
 
 
 def request_urgent(now_ts):
@@ -75,9 +99,9 @@ def request_urgent(now_ts):
     if lu and now_ts - lu < config.SYNC_URGENT_MIN_S:
         log.info("sync", "envío urgente omitido: el anterior fue hace %d s", now_ts - lu)
         return False
-    _go("urgent", lu=now_ts)
-    return True
+    return _send("urgent", lu=now_ts)
 
 
 def request_manual():
-    _go("manual")
+    """Orden de tools/deploy.py sync: en vivo o por reinicio, según SYNC_MODE."""
+    return _send("manual")

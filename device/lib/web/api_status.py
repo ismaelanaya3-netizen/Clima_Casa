@@ -142,8 +142,12 @@ def _status_items():
     yield "storage", _storage()
     from sync import trigger
 
+    live = trigger.live_last or _read_json("/sync_live.json")
     yield "sync", {"enabled": config.SYNC_ENABLED, "dry_run": config.SYNC_DRY_RUN,
-                   "verify": config.SYNC_TLS_VERIFY, "last": trigger.last}
+                   "verify": config.SYNC_TLS_VERIFY, "mode": config.SYNC_MODE,
+                   "last": trigger.last, "live": live, "live_busy": trigger.live_busy,
+                   "live_fails": trigger.live_fails}
+    live = None
     import sys
 
     t = sys.modules.get("sync.tlstest")    # no se carga solo para /api/status

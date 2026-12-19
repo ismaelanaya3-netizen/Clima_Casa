@@ -1,7 +1,13 @@
 # tlsctx.py — Contexto TLS de MicroPython ≥1.23 (ssl.SSLContext) con respaldo
-# a ssl.wrap_socket para firmwares viejos. Lo usan el modo envío (runner) y la
-# prueba de TLS en vivo (tlstest).
+# a ssl.wrap_socket para firmwares viejos. Lo usan el modo envío (runner), la
+# prueba de TLS en vivo (tlstest) y el envío en vivo (live/post).
+#
+# 0.7.3: get() reutiliza UN contexto por CA (p. ej. script.google.com y su
+# redirección a script.googleusercontent.com comparten la CA "gts"): la CA se
+# analiza una sola vez por envío. drop() lo libera al terminar (en reposo no
+# queda nada de TLS en memoria).
 _ca_cache = {}
+_ctx_cache = {}
 
 
 def ca(name):
@@ -12,7 +18,7 @@ def ca(name):
 
 
 def context(ca_name, verify):
-    """ssl.SSLContext cliente, o None si el firmware no lo tiene."""
+    """ssl.SSLContext cliente NUEVO, o None si el firmware no lo tiene."""
     import ssl
 
     if not hasattr(ssl, "SSLContext"):
@@ -24,6 +30,21 @@ def context(ca_name, verify):
     else:
         ctx.verify_mode = ssl.CERT_NONE
     return ctx
+
+
+def get(ca_name, verify):
+    """El contexto de esa CA, creado una vez y reutilizado hasta drop()."""
+    k = (ca_name, bool(verify))
+    c = _ctx_cache.get(k)
+    if c is None:
+        c = _ctx_cache[k] = context(ca_name, verify)
+    return c
+
+
+def drop():
+    """Libera los contextos y los PEM leídos."""
+    _ctx_cache.clear()
+    _ca_cache.clear()
 
 
 def wrap(sock, host, ca_name, verify):

@@ -235,6 +235,23 @@ class Store:
                 break
         return out
 
+    def iter_after(self, after_ts, limit):
+        """Como read_after, pero de a UNO (el envío en vivo recorre el lote dos
+        veces: para el Content-Length y para mandarlo, sin tenerlo en RAM)."""
+        k = 0
+        for name, i, n in self._span(after_ts):
+            with open(self._path(name), "rb") as f:
+                f.seek(HDR + i * self.rec)
+                while i < n and k < limit:
+                    r = f.read(self.rec)
+                    if len(r) < self.rec:
+                        break
+                    yield r
+                    i += 1
+                    k += 1
+            if k >= limit:
+                return
+
     def iter_range(self, frm, to):
         """Registros (bytes) con frm <= ts <= to, en orden, de a UNO: nunca se
         carga un archivo completo en RAM (lo usa /api/history por partes)."""

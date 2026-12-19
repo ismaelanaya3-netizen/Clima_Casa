@@ -1,0 +1,156 @@
+# Pruebas del envío en vivo (0.7.3, sync/live.py + trigger): SYNC_MODE elige el
+# camino, resultado con bytes/ms/idf_min/gc_headroom_min, y respaldo por reinicio
+# tras SYNC_LIVE_FAILS_MAX fallos SEGUIDOS (un éxito pone el contador en 0).
+import asyncio
+import gc
+import importlib
+import sys
+import time
+import types
+import unittest
+
+import _path  # noqa: F401
+import tests_stubs
+
+tests_stubs.install()
+for _n, _v in (("ticks_ms", lambda: 0), ("ticks_diff", lambda a, b: a - b),
+               ("sleep_ms", lambda ms: None)):
+    if not hasattr(time, _n):
+        setattr(time, _n, _v)
+if not hasattr(asyncio, "sleep_ms"):
+    asyncio.sleep_ms = lambda ms: asyncio.sleep(ms / 1000)
+for _n in ("mem_free", "mem_alloc"):
+    if not hasattr(gc, _n):
+        setattr(gc, _n, lambda: 30000)
+if "bluetooth" not in sys.modules:          # radio: solo para importar ble.scanner
+    _bt = types.ModuleType("bluetooth")
+    _bt.__getattr__ = lambda attr: 0
+    sys.modules["bluetooth"] = _bt
+import machine  # noqa: E402
+
+if not hasattr(machine, "RTC"):
+    machine.RTC = lambda: types.SimpleNamespace(memory=lambda *a: b"")
+sys.modules.setdefault("esp32", None)
+import config  # noqa: E402
+import system  # noqa: E402
+
+# system.wifi falso solo mientras se importa trigger (otras pruebas ponen el suyo)
+_had_wifi = "system.wifi" in sys.modules
+if not _had_wifi:
+    _w = types.ModuleType("system.wifi")
+    _w.connected = lambda: True
+    sys.modules["system.wifi"] = _w
+    system.wifi = _w
+from sync import trigger  # noqa: E402
+
+if not _had_wifi:
+    sys.modules.pop("system.wifi", None)
+    del system.wifi
+
+
+class TestLive(unittest.TestCase):
+    def setUp(self):
+        self.saved = (config.SYNC_MODE, trigger.live_fails, trigger.live_busy,
+                      trigger.live_last, trigger._go, config.SYNC_ENABLED)
+        self.went = []
+        trigger._go = lambda reason, **kw: self.went.append((reason, kw))
+        trigger.live_fails, trigger.live_busy, trigger.live_last = 0, False, None
+        self.results = []
+        self.calls = []
+        p = sys.modules.get("sync.post")      # otro test puede tener este módulo
+        if p is not None:
+            self.addCleanup(setattr, p, "send", p.send)
+
+    def tearDown(self):
+        (config.SYNC_MODE, trigger.live_fails, trigger.live_busy, trigger.live_last,
+         trigger._go, config.SYNC_ENABLED) = self.saved
+
+    def run_live(self, ok, reason="hourly", agg=None):
+        from sync import post
+        res = {"ok": ok, "rows": 3, "bytes": 1234, "hops": [["script.google.c", 302, 900]]}
+        if not ok:
+            res["error"] = "OSError(12)"
+
+        async def fake_send(store, dry, quiet=None, watch=None):
+            self.calls.append((store, dry, quiet is not None, watch is not None))
+            return dict(res)
+        post.send = fake_send
+        live = importlib.import_module("sync.live")
+        live._save = self.results.append
+        asyncio.run(live.run(reason, agg, store="S"))
+        return trigger.live_last
+
+    def test_ok_result_fields(self):
+        r = self.run_live(True)
+        self.assertTrue(r["ok"])
+        for k in ("bytes", "ms", "idf_min", "gc_headroom_min", "gc_cap", "gc_live_max",
+                  "growths", "fails", "phase_gc"):
+            self.assertIn(k, r)
+        self.assertEqual(r["bytes"], 1234)
+        self.assertEqual(self.calls, [("S", config.SYNC_DRY_RUN, True, True)])
+        self.assertEqual(trigger.live_fails, 0)
+        self.assertFalse(trigger.live_busy)
+        self.assertNotIn("sync.live", sys.modules)           # se descarga al terminar
+        self.assertNotIn("sync.post", sys.modules)
+
+    def test_fallback_after_two_failures_in_a_row(self):
+        agg = types.SimpleNamespace(dump=lambda: "AG")
+        self.run_live(False, agg=agg)
+        self.assertEqual((trigger.live_fails, self.went), (1, []))
+        self.run_live(True)                                 # un éxito reinicia la cuenta
+        self.assertEqual(trigger.live_fails, 0)
+        self.run_live(False, agg=agg)
+        r = self.run_live(False, agg=agg)
+        self.assertEqual(trigger.live_fails, 2)
+        self.assertTrue(r["fallback"])
+        self.assertEqual(self.went, [("live_fallback", {"ag": "AG"})])
+
+    def test_mode_routes_trigger(self):
+        config.SYNC_MODE = "reboot"
+        trigger.request_manual()
+        self.assertEqual(self.went, [("manual", {"ag": None})])
+        config.SYNC_MODE = "live"
+        started = []
+
+        async def go():
+            orig = asyncio.create_task
+            asyncio.create_task = lambda c: (started.append(c), c.close())
+            try:
+                self.assertTrue(trigger.request_manual())
+                trigger.live_busy = True
+                self.assertFalse(trigger.request_manual())  # uno a la vez
+            finally:
+                asyncio.create_task = orig
+        asyncio.run(go())
+        self.assertEqual(len(started), 1)
+        self.assertEqual(len(self.went), 1)                 # en vivo: sin reinicio
+
+
+class TestMemwatch(unittest.TestCase):
+    def test_phases_and_headroom(self):
+        from sync import memwatch
+        vals = {"a": 20000}
+        orig = gc.mem_alloc, gc.mem_free
+        gc.mem_alloc = lambda: vals["a"]
+        gc.mem_free = lambda: 36000
+        try:
+            w = memwatch.Watch()
+            self.assertEqual(w.cap, 56000)
+            w.phase(0)
+            vals["a"] = 21000                   # contexto + CA retenido
+            w.phase(1)
+            vals["a"] = 27000                   # pico vivo en el handshake
+            w.sample(True)
+            vals["a"] = 23000
+            w.phase(2)
+            w.phase(-1)
+            r = w.result()
+        finally:
+            gc.mem_alloc, gc.mem_free = orig
+        self.assertEqual(r["phase_gc"], [1000, 6000, 0])
+        self.assertEqual(r["gc_live_max"], 27000)
+        self.assertEqual(r["gc_headroom_min"], 56000 - 27000)
+
+
+if __name__ == "__main__":
+    unittest.main()

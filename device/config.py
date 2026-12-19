@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.7.2-mpy"
+FW_VERSION = "0.7.3-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -221,7 +221,18 @@ SYNC_DNS_RETRY_MS = 1500
 # 503 + Retry-After: 5 y el escaneo BLE se pausa (~5 s por envío).
 TLS_WEB_HOLD = True
 TLS_PAUSE_BLE = True
-SYNC_DRY_RUN = True         # fase 3: solo prueba TLS (HEAD /) y cuenta pendientes
+SYNC_DRY_RUN = True         # True: sin datos (prueba TLS / POST de prueba a Apps Script)
+# Cómo se envía (0.7.3). "reboot": reinicio en modo envío (sin BLE ni web), como
+# hasta 0.7.2. "live": sin reiniciar (sync/live.py): POST por partes, respuesta en
+# un búfer fijo, un SSLContext para Apps Script y su redirección, quiet durante
+# cada handshake; tras SYNC_LIVE_FAILS_MAX fallos seguidos, respaldo por reinicio.
+# Pasar a "live" solo si tools/deploy.py tlstest PASA (margen vivo ≥ 8 KB, sin crecer).
+SYNC_MODE = "reboot"
+SYNC_LIVE_TIMEOUT_S = 45    # tope de un envío en vivo (POST + redirección)
+SYNC_LIVE_FAILS_MAX = 2     # fallos seguidos antes del respaldo por reinicio
+SYNC_LIVE_BATCH = 72        # registros por envío (6 h); el resto, en el siguiente
+SYNC_LIVE_CHUNK_B = 512     # búfer fijo de escritura (cuerpo por partes)
+SYNC_LIVE_RESP_B = 2048     # búfer fijo de la respuesta (readinto)
 SYNC_TEST_HOSTS = (         # (host, archivo de CA raíz en /certs sin .pem)
     ("script.google.com", "gts"),
     ("script.googleusercontent.com", "gts"),

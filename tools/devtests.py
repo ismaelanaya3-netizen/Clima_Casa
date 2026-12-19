@@ -42,7 +42,7 @@ MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rt
 # Bajo demanda: se cargan al usarlos y se descargan (core.lazy) — no cuentan en reposo.
 LAZY = ("system.events", "system.bootinfo", "system.bootview", "core.settings", "core.history", "rtd.setup",
         "web.api_status", "appboot", "ble.capture", "sync.tlsctx", "sync.tlstest", "sync.runner",
-        "system.degraded", "sync.quiet")
+        "system.degraded", "sync.quiet", "sync.memwatch", "sync.post", "sync.live")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))
@@ -180,9 +180,19 @@ def tlstest(port, open_serial, load_url=None, timeout_s=480):
     print("\n=== tlstest: %d/%d OK, errores %s" % (r["ok"], r["n"], r["errors"] or "ninguno"))
     print("    ESP-IDF libre: antes %d B, mínimo en handshake %d B (bloque mayor mín %d B)"
           % (r["idf_free_before"], r["idf_free_min"], r["idf_largest_min"]))
-    print("    montón Python libre mín %d B; handshake prom %s ms, máx %d ms; web servidas"
-          " durante la prueba: %d" % (r["gc_free_min"], r.get("ms_avg"), r["ms_max"],
-                                       r["http_served"]))
+    if "gc_headroom_min" in r:          # 0.7.3: margen VIVO (sin basura)
+        print("    montón Python: capacidad %s B, vivo máx %s B → margen vivo mín %s B"
+              " (asignado máx con basura %s B; métrica vieja gc_free_min %s B)"
+              % (r.get("gc_cap"), r.get("gc_live_max"), r["gc_headroom_min"],
+                 r.get("gc_alloc_max"), r.get("gc_free_min")))
+        pg, pi = r.get("phase_gc_max") or [0, 0, 0], r.get("phase_idf_max") or [0, 0, 0]
+        print("    por fase (máx) contexto+CA / handshake / respuesta: Python vivo"
+              " %d / %d / %d B, ESP-IDF %d / %d / %d B" % tuple(pg + pi))
+    else:
+        print("    montón Python libre mín %s B" % r.get("gc_free_min"))
+    print("    handshake prom %s ms, máx %d ms; web servidas %d, en 503 %s; crecimientos %s"
+          % (r.get("ms_avg"), r["ms_max"], r["http_served"], r.get("http_held"),
+             r.get("growths")))
     print("    criterio (%s): %s" % (r["criterion"], "PASA ✓" if r["pass"] else "NO PASA ✗"))
     if not r["http_served"]:
         print("    ⚠ ninguna petición web durante la prueba: repítela con --load o con el"

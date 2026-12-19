@@ -79,6 +79,12 @@ filas.
   reinicio anómalo con el motivo.
 - Luego, en `config.py`: `SYNC_DRY_RUN = False`.
 
+Desde 0.7.3 el envío del lote a Apps Script ya está (`sync/post.py`): por reinicio
+(`SYNC_MODE = "reboot"`) o en vivo (`"live"`, ver [FIRMWARE.md](FIRMWARE.md)). Con
+`SYNC_DRY_RUN = True` el modo en vivo manda solo `{"token": …, "test": true}`: sirve
+para probar A (URL y token) sin escribir en la hoja. Las alertas por Telegram
+siguen pendientes.
+
 Formato del lote (lo que recibe `Code.gs`):
 
 ```json

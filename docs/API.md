@@ -206,7 +206,12 @@ tape lo congelado: hotfix activo). Ver [FIRMWARE.md](FIRMWARE.md).
 prueba), `quiet` (`{"web_503": true, "ble_pause": true}`) y `idf_largest_min`/
 `gc_free_min` en el criterio (`gc_free_min` = libre real), `try`
 (últimos 6 intentos: `[host, ms, idf_min, bloque_min, error]`), `pass` y
-`criterion`.
+`criterion`. Desde 0.7.3 (ver [FIRMWARE.md](FIRMWARE.md)): `gc_cap`,
+`gc_live_before`, `gc_alloc_max`, `gc_live_max`, `gc_headroom_min` (margen VIVO:
+el criterio pide ≥ 8 192 B en vez de `gc_free_min`, que queda solo para comparar),
+`phases` (`["ctx", "handshake", "response"]`), `phase_gc_max` y `phase_idf_max`
+(consumo máximo por fase, Python vivo y ESP-IDF); `try` pasa a
+`[host, ms, idf_min, bloque_min, margen_vivo, [gc por fase], error]`.
 
 `/api/latest` (campo nuevo, compatible v1): un canal lleva `"suspect": true` cuando
 la última lectura de temperatura fue un salto brusco rechazado (más de `JUMP_C`
@@ -236,4 +241,15 @@ fija (~1 KB); `BLE_PERMIN_KEEP = 0` lo apaga.
 `storage`: días, registros, primer día, `last_ts`, `free_kb`, `cursor` (último
 registro enviado) y `pending` (registros por enviar). `sync`: configuración y
 `last` = resultado completo del último modo envío (`/sync_last.json`). Desde 0.7.2 incluye `net` (`ip`, `gw`, `dns` que dio el DHCP) y en cada paso `dns_tries` (intentos de resolución).
+Desde 0.7.3 `sync` añade `mode` (`"reboot"` | `"live"`, `config.SYNC_MODE`),
+`live_busy`, `live_fails` (envíos en vivo fallidos seguidos) y `live` = último
+envío en vivo (`/sync_live.json`, sobrevive al reinicio; `null` si nunca hubo):
+`reason`, `ts`, `dry`, `mode` (`test` POST de prueba, `data` lote real, `head` sin
+URL de Apps Script), `ok`, `error`, `rows`, `bytes` (enviados, cabeceras incluidas),
+`ms`, `hops` (`[host, estado HTTP, ms]`), `written`/`skipped`/`last_ts` (lote real),
+`idf_min` (= `idf_free_min`), `idf_largest_min`, `gc_cap`, `gc_live_max`,
+`gc_alloc_max`, `gc_headroom_min`, `phase_gc`/`phase_idf`, `growths`, `fails` y
+`fallback` (`true` si tras este fallo se reinició en modo envío). Con
+`SYNC_DRY_RUN = False`, un paso del modo envío por reinicio es `apps_script` con
+`post` = el mismo resultado.
 

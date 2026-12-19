@@ -10,7 +10,7 @@
 # /api/status → "console") y busca las órdenes de tools/deploy.py, que ya no
 # puede detener la app con Ctrl-C:
 #   TOKEN_SAFE → crea /safemode y reinicia (modo seguro)
-#   TOKEN_SYNC → reinicia en modo envío
+#   TOKEN_SYNC → un envío: en vivo o reiniciando en modo envío (SYNC_MODE)
 #   TOKEN_TLS  → prueba de TLS en vivo sin reiniciar (sync/tlstest.py)
 # Son cadenas de 17 bytes concretas: el ruido no las forma por azar. Empiezan
 # con "#" para que en el REPL (si la tarjeta ya está en modo seguro) sean un
@@ -76,7 +76,7 @@ def stats():
 
 
 def act(what):
-    """Ejecuta una orden recibida por la UART (safe/sync no retornan: reinician)."""
+    """Ejecuta una orden recibida por la UART (safe y sync por reinicio no retornan)."""
     from core.lazy import event
     from system import health
 
@@ -91,7 +91,9 @@ def act(what):
         with open("/safemode", "w") as f:
             f.write("deploy")
         health.restart("deploy")
-    health.restart("sync_req", sync="1", sr="manual")
+    from sync import trigger
+
+    trigger.request_manual()
 
 
 async def task():
