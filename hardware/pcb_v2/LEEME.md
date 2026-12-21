@@ -16,10 +16,10 @@ Proyecto hecho para KiCad 7.0 (también abre en 8 y 9, que lo convierten al guar
 
 | Elemento | Estado |
 |---|---|
-| Esquemático | 98 componentes y 66 redes. La netlist exportada por KiCad coincide con design.py (0 discrepancias, 0 redes de un solo pin). Es un esquemático "por etiquetas": cada pin lleva su etiqueta de red, así que es correcto eléctricamente pero no se lee como un dibujo hecho a mano |
-| PCB | 76 × 66 mm, 2 capas, el 51 % del área de la v1 (110 × 90 mm). 98 footprints colocados, 0 solapes de courtyard. Los pads del PCB coinciden con la netlist. Tiene planos GND en las dos caras |
-| Ruteo | **Sin rutear**: quedan 170 conexiones en ratsnest. No pude ejecutar Freerouting en este entorno |
-| DRC (pcbnew 7) | Ver «Revisión de arranque» abajo: con las reglas del proyecto cargadas aparecen 43 de clearance que ya estaban. Antes figuraban 0 errores de clearance, 0 de courtyard y 0 de footprint. Solo quedan conexiones sin rutear, avisos de serigrafía en el borde (bornera, USB y antena sobresalen a propósito) y 7 avisos de "starved thermal" en los pads del USB-C |
+| Esquemático | 96 componentes y 66 redes. La netlist exportada por KiCad coincide con design.py (0 discrepancias, 0 redes de un solo pin). Es un esquemático "por etiquetas": cada pin lleva su etiqueta de red, así que es correcto eléctricamente pero no se lee como un dibujo hecho a mano |
+| PCB | 76 × 66 mm, 2 capas, el 51 % del área de la v1 (110 × 90 mm). 96 footprints colocados, 0 solapes de courtyard. Los pads del PCB coinciden con la netlist. Tiene planos GND en las dos caras |
+| Ruteo | **Sin rutear**: quedan unas 166 conexiones en ratsnest. No pude ejecutar Freerouting en este entorno |
+| DRC (pcbnew 7) | 0 errores de clearance con la regla de `ClimaCasa_v2.kicad_dru` (ver «Revisión de arranque»), 0 de courtyard y 0 de footprint. Solo quedan conexiones sin rutear, avisos de serigrafía en el borde (bornera, USB y antena sobresalen a propósito) y 7 avisos de "starved thermal" en los pads del USB-C |
 | ERC | No se ejecutó, porque kicad-cli 7 no tiene ERC. Hay que correrlo en KiCad: Inspeccionar → ERC |
 | Reglas | Las de JLCPCB estándar. Clase Default: pista de 0,3 mm, clearance de 0,15 mm y vía de 0,7/0,35 mm. Clase Power: pista de 0,6 mm y vía de 0,9/0,45 mm |
 
@@ -56,11 +56,11 @@ Revisión de EN, auto-reset, pines de arranque y 3V3, a raíz de un arranque fal
 | GPIO0 | R2 10 kΩ a 3V3 + SW2 + Q2 |
 | Pines de arranque | RTD1_CS en IO25 y RTD2_CS en IO26; IO12, IO15 e IO5 libres; LED en IO2 (lo deja en bajo). Lo esperado es `strap=0x13` (firmware ≥ 0.7.9) y se flashea sin puente |
 | IO4 (DE/RE del RS485, también pin de arranque) | **Agregado R13**, 10 kΩ a GND: SP3485 en recepción durante el reset |
-| DRDY1/DRDY2 (IO34/IO35, sin pull-up interno) | **Agregados R33 y R43**, 10 kΩ a 3V3. El tipo de salida del DRDY del MAX31865 está **pendiente de confirmar en la hoja de datos** (el símbolo de KiCad lo marca como salida push-pull); el pull-up sirve en los dos casos |
-| 3V3 | ~266 µF en +3V3 y ~110 µF en +5 V detrás de D5: la corriente de arranque del USB supera la de 10 µF de la norma. Ver la cuenta en la conversación; sin cambios hasta aprobarla |
+| DRDY1/DRDY2 (IO34/IO35, sin pull-up interno) | La hoja de datos del MAX31865 dice «Active-Low Push-Pull Data-Ready Output»: no necesita pull-up. R33 y R43 se agregaron y después **se quitaron** |
+| 3V3 | Antes: ~266 µF en +3V3 y ~110 µF en +5 V detrás de D5 (≈ 1,37 mC al conectar el USB, unas 27 veces la carga de 10 µF × 5 V de la norma). **C3: 220 µF → 100 µF de polímero** y **C13: 100 µF → 22 µF**: queda ≈ 144 µF en +3V3 y ≈ 32 µF en +5 V (≈ 0,62 mC). Con un pico de WiFi de 0,5 A durante ~20 µs, la caída en +3V3 es ≈ 0,08 V, lejos de los 2,93 V de U10. Si quedaran solo 22 µF + 100 nF, la caída sería ≈ 0,36 V, justo en el umbral de U10. **C15 queda en 22 µF**: no se pudo abrir la hoja de datos del AP7361C para confirmar la capacidad mínima de salida. Sin soft-start por ahora: la carga sigue unas 12 veces por encima de la norma |
 
-Las piezas nuevas se agregaron con `scripts/add_parts.py`, sin mover ninguna huella: cada una va al hueco libre más cercano (sin courtyards ni serigrafía ajenos). Después: `verify_net.py` con 0 discrepancias, 0 solapes y, comparando con las mismas reglas, ningún error de DRC nuevo (solo +7 conexiones por rutear).
+Las piezas nuevas (U10, R13) se agregaron con `scripts/add_parts.py`, sin mover ninguna huella: cada una va al hueco libre más cercano (sin courtyards ni serigrafía ajenos). Después: `verify_net.py` con 0 discrepancias, 0 solapes y ningún error de DRC nuevo.
 
-**Clearance que ya estaba (43):** la clase Power (0,25 mm) cae sobre los pads de paso fino de GND y +3V3 en U3 (QFN de 0,5 mm), U6/U7 (SSOP de 0,65 mm) y J1 (USB-C). Hace falta una regla propia, por ejemplo clearance de 0,15 mm para la clase Power en esas huellas, o dejar Power solo para las pistas.
+**Clearance (43 errores que ya estaban, corregidos):** la clase Power (0,25 mm) no cabe entre los pads de paso fino de GND, +3V3 y VBUS en U3 (QFN de 0,5 mm), U6/U7 (SSOP de 0,65 mm) y J1 (USB-C). `ClimaCasa_v2.kicad_dru` baja a 0,15 mm (la clase Default) solo lo que toca a un pad dentro del courtyard de esas cuatro huellas. Usa `insideCourtyard()`, porque en KiCad 7 `Parent.Reference` no funciona, y no hay pads de otras huellas dentro de esos courtyards. El resto de la clase Power sigue en 0,25 mm. DRC: 0 errores de clearance.
 
 **Medición recomendada** (osciloscopio, dos canales): TP3 (+3V3) y TP8 (EN) al conectar el USB, disparando en 3V3. EN debe subir solo con 3V3 ya estable por encima de 3,0 V y después del retardo del supervisor.

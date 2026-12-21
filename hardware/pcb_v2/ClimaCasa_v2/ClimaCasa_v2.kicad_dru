@@ -1,0 +1,8 @@
+(version 1)
+# Clase Power (0,25 mm) en pads de paso fino: entre los pads de GND/+3V3/VBUS de
+# U3 (CP2102N, QFN de 0,5 mm), U6/U7 (MAX31865, SSOP de 0,65 mm) y J1 (USB-C) no
+# caben 0,25 mm. Solo para lo que toca a un PAD de esas huellas: 0,15 mm (= clase
+# Default y mínimo de JLCPCB estándar). El resto de la clase Power sigue en 0,25 mm.
+(rule "Power en pads de paso fino"
+  (constraint clearance (min 0.15mm))
+  (condition "A.Type == 'Pad' && (A.insideCourtyard('U3') || A.insideCourtyard('U6') || A.insideCourtyard('U7') || A.insideCourtyard('J1'))"))

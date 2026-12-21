@@ -53,8 +53,9 @@ add("U1", ("RF_Module", "ESP32-WROOM-32D"), "ESP32-WROOM-32E-N16",
     PV, "Modulo al borde, antena fuera del tablero o sobre zona sin cobre")
 c("C1", "100n", V3, GND, lcsc="C49678", note="Junto al pin 2 del modulo")
 c("C2", "22u/10V", V3, GND, fp=FP_C1206, note="Junto al modulo")
-add("C3", CP, "220u/10V", "Capacitor_SMD:CP_Elec_6.3x5.4", {"1": V3, "2": GND}, PV,
-    "Bulk para picos de RF, junto al modulo")
+add("C3", CP, "100u/10V polimero", "Capacitor_SMD:CP_Elec_6.3x5.4", {"1": V3, "2": GND}, PV,
+    "Bulk para picos de RF, junto al modulo; polimero de bajo ESR (2026-12-21: 220u -> 100u, "
+    "menos corriente de arranque del USB; caida por WiFi ~0,08 V, lejos de los 2,93 V de U10)")
 r("R1", "10k", V3, "EN", "C17414")
 c("C4", "1u", "EN", GND, note="RC de EN")
 r("R2", "10k", V3, "IO0", "C17414")
@@ -122,7 +123,8 @@ add("D4", ("Device", "D_Schottky"), "SS34", FP_SMA, {"2": "5V_BUCK", "1": V5}, "
     "OR-ing buck")
 add("D5", ("Device", "D_Schottky"), "SS34", FP_SMA, {"2": "VBUS", "1": V5}, "C8678",
     "OR-ing USB")
-add("C13", CP, "100u/16V", "Capacitor_SMD:CP_Elec_6.3x5.4", {"1": V5, "2": GND})
+add("C13", CP, "22u/16V", "Capacitor_SMD:CP_Elec_6.3x5.4", {"1": V5, "2": GND}, PV,
+    "2026-12-21: 100u -> 22u (menos corriente de arranque del USB)")
 c("C14", "10u", V5, GND)
 add("U5", ("Regulator_Linear", "AP7361C-33E"), "AP7361C-33E-13",
     "Package_TO_SOT_SMD:SOT-223-3_TabPin2", {"1": V5, "2": GND, "3": V3}, PV,
@@ -148,8 +150,6 @@ for n, (u, cs, drdy) in enumerate([("U6", "RTD1_CS", "DRDY1"), ("U7", "RTD2_CS",
     c("C%d" % (b + 3), "100n", p + "INP", p + "INN", lcsc="C49678")
     r("R%d" % (b + 1), "430R 0.1%", p + "BIAS", p + "REFM", note="Rref PT100 (4300R para PT1000)")
     r("R%d" % (b + 2), "10k", V3, cs, "C17414", "Pull-up CS")
-    r("R%d" % (b + 3), "10k", V3, drdy, "C17414",
-      "Pull-up DRDY: IO34/IO35 no tienen pull-up interno (sirve con salida push-pull u open-drain)")
     add("JP%d" % (b + 1), ("Jumper", "SolderJumper_3_Open"), "FORCE2 GND|F+", FP_SJ3,
         {"1": GND, "2": p + "F2", "3": p + "FP"}, PV, "Seleccion 2/4 vs 3 hilos (como el original)")
     add("JP%d" % (b + 2), ("Jumper", "SolderJumper_2_Open"), "2/3 hilos", FP_SJ2,

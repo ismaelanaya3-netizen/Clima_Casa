@@ -2,8 +2,8 @@ Comment,Designator,Footprint,LCSC Part #,Cantidad
 ESP32-WROOM-32E-N16,U1,ESP32-WROOM-32D,por verificar,1
 100n,"C1,C5,C10,C31,C32,C33,C41,C42,C43,C50,C60,C61,C62,C63,C64",C_0805_2012Metric,C49678,15
 22u/10V,"C2,C11,C12,C15",C_1206_3216Metric,por verificar,4
-220u/10V,C3,CP_Elec_6.3x5.4,por verificar,1
-10k,"R1,R2,R3,R10,R11,R13,R32,R33,R42,R43",R_0805_2012Metric,C17414,10
+100u/10V polimero,C3,CP_Elec_6.3x5.4,por verificar,1
+10k,"R1,R2,R3,R10,R11,R13,R32,R42",R_0805_2012Metric,C17414,8
 1u,"C4,C6",C_0805_2012Metric,por verificar,2
 RESET,SW1,SW_SPST_TL3342,por verificar,1
 BOOT,SW2,SW_SPST_TL3342,por verificar,1
@@ -25,7 +25,7 @@ SMBJ24CA,D3,D_SMB,por verificar,1
 100n/50V,C9,C_0805_2012Metric,C49678,1
 AP63205WU-7,U4,TSOT-23-6,por verificar,1
 4.7uH 3A,L1,L_Bourns_SRN6045TA,por verificar,1
-100u/16V,C13,CP_Elec_6.3x5.4,por verificar,1
+22u/16V,C13,CP_Elec_6.3x5.4,por verificar,1
 10u,C14,C_0805_2012Metric,por verificar,1
 AP7361C-33E-13,U5,SOT-223-3_TabPin2,por verificar,1
 2k,R12,R_0805_2012Metric,por verificar,1

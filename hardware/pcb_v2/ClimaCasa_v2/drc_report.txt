@@ -1,7 +1,7 @@
 ** Drc report for /home/claude/pcb/ClimaCasa_v2/ClimaCasa_v2.kicad_pcb **
-** Created on 2026-12-21 23:01:49 **
+** Created on 2026-12-21 23:07:46 **
 
-** Found 76 DRC violations **
+** Found 33 DRC violations **
 [silk_overlap]: Silkscreen overlap
     Rule: board setup constraints silk; Severity: warning
     @(156.4750 mm, 123.0500 mm): Reference 'C7'
@@ -32,11 +32,11 @@
 [starved_thermal]: Thermal relief connection to zone incomplete (zone min spoke count 2; actual 1)
     Local override; Severity: error
     @(100.0000 mm, 100.0000 mm): Zone [GND] on F.Cu
-    @(168.3550 mm, 110.7500 mm): Pad A12 [GND] of J1 on F.Cu
+    @(168.3550 mm, 117.2500 mm): Pad A1 [GND] of J1 on F.Cu
 [starved_thermal]: Thermal relief connection to zone incomplete (zone min spoke count 2; actual 1)
     Local override; Severity: error
     @(100.0000 mm, 100.0000 mm): Zone [GND] on F.Cu
-    @(168.3550 mm, 110.7500 mm): Pad B1 [GND] of J1 on F.Cu
+    @(168.3550 mm, 117.2500 mm): Pad B12 [GND] of J1 on F.Cu
 [silk_edge_clearance]: Silkscreen clipped by board edge
     Rule: board setup constraints silk; Severity: warning
     @(176.0000 mm, 166.0000 mm): Line on Edge.Cuts
@@ -133,188 +133,8 @@
     Rule: board setup constraints silk; Severity: warning
     @(176.0000 mm, 166.0000 mm): Line on Edge.Cuts
     @(136.5600 mm, 158.2400 mm): Line on F.Silkscreen
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(102.7250 mm, 141.3600 mm): Pad 1 [DRDY2] of U7 on F.Cu
-    @(102.7250 mm, 142.0100 mm): Pad 2 [+3V3] of U7 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(102.7250 mm, 142.0100 mm): Pad 2 [+3V3] of U7 on F.Cu
-    @(102.7250 mm, 142.6600 mm): Pad 3 [RTD2_VDD] of U7 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(109.7250 mm, 146.5600 mm): Pad 12 [RTD2_FN] of U7 on F.Cu
-    @(109.7250 mm, 145.9100 mm): Pad 13 [GND] of U7 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(109.7250 mm, 145.9100 mm): Pad 13 [GND] of U7 on F.Cu
-    @(109.7250 mm, 145.2600 mm): Pad 14 [SPI_MOSI] of U7 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(109.7250 mm, 143.3100 mm): Pad 17 [SPI_MISO] of U7 on F.Cu
-    @(109.7250 mm, 142.6600 mm): Pad 18 [GND] of U7 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(109.7250 mm, 142.0100 mm): Pad 19 [GND] of U7 on F.Cu
-    @(109.7250 mm, 141.3600 mm): Pad 20 [<no net>] of U7 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(153.9375 mm, 102.8750 mm): Pad 1 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(153.9375 mm, 103.8750 mm): Pad 3 [USB_DP] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(153.9375 mm, 104.3750 mm): Pad 4 [USB_DN] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(153.9375 mm, 104.8750 mm): Pad 5 [+3V3] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(153.9375 mm, 105.3750 mm): Pad 6 [+3V3] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(154.6250 mm, 106.0625 mm): Pad 7 [+3V3] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(155.1250 mm, 106.0625 mm): Pad 8 [VBUS_SNS] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(155.6250 mm, 106.0625 mm): Pad 9 [CP_RST] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(156.1250 mm, 106.0625 mm): Pad 10 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(156.6250 mm, 106.0625 mm): Pad 11 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(157.1250 mm, 106.0625 mm): Pad 12 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(157.8125 mm, 105.3750 mm): Pad 13 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(157.8125 mm, 104.8750 mm): Pad 14 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(157.8125 mm, 104.3750 mm): Pad 15 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(157.8125 mm, 103.8750 mm): Pad 16 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(157.8125 mm, 103.3750 mm): Pad 17 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(157.8125 mm, 102.8750 mm): Pad 18 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(157.1250 mm, 102.1875 mm): Pad 19 [RTS] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(156.6250 mm, 102.1875 mm): Pad 20 [U0TXD] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(156.1250 mm, 102.1875 mm): Pad 21 [U0RXD] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(155.6250 mm, 102.1875 mm): Pad 22 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(155.1250 mm, 102.1875 mm): Pad 23 [DTR] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2250 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(154.6250 mm, 102.1875 mm): Pad 24 [<no net>] of U3 on F.Cu
-    @(155.8750 mm, 104.1250 mm): Pad 25 [GND] of U3 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2000 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(168.3550 mm, 117.2500 mm): Pad A1 [GND] of J1 on F.Cu
-    @(168.3550 mm, 116.4500 mm): Pad A4 [VBUS] of J1 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2000 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(168.3550 mm, 117.2500 mm): Pad A1 [GND] of J1 on F.Cu
-    @(168.3550 mm, 116.4500 mm): Pad B9 [VBUS] of J1 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2000 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(168.3550 mm, 116.4500 mm): Pad A4 [VBUS] of J1 on F.Cu
-    @(168.3550 mm, 117.2500 mm): Pad B12 [GND] of J1 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2000 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(168.3550 mm, 111.5500 mm): Pad A9 [VBUS] of J1 on F.Cu
-    @(168.3550 mm, 110.7500 mm): Pad A12 [GND] of J1 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2000 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(168.3550 mm, 111.5500 mm): Pad A9 [VBUS] of J1 on F.Cu
-    @(168.3550 mm, 110.7500 mm): Pad B1 [GND] of J1 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2000 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(168.3550 mm, 110.7500 mm): Pad A12 [GND] of J1 on F.Cu
-    @(168.3550 mm, 111.5500 mm): Pad B4 [VBUS] of J1 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2000 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(168.3550 mm, 110.7500 mm): Pad B1 [GND] of J1 on F.Cu
-    @(168.3550 mm, 111.5500 mm): Pad B4 [VBUS] of J1 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.2000 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(168.3550 mm, 116.4500 mm): Pad B9 [VBUS] of J1 on F.Cu
-    @(168.3550 mm, 117.2500 mm): Pad B12 [GND] of J1 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(102.7250 mm, 122.4500 mm): Pad 1 [DRDY1] of U6 on F.Cu
-    @(102.7250 mm, 123.1000 mm): Pad 2 [+3V3] of U6 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(102.7250 mm, 123.1000 mm): Pad 2 [+3V3] of U6 on F.Cu
-    @(102.7250 mm, 123.7500 mm): Pad 3 [RTD1_VDD] of U6 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(109.7250 mm, 127.6500 mm): Pad 12 [RTD1_FN] of U6 on F.Cu
-    @(109.7250 mm, 127.0000 mm): Pad 13 [GND] of U6 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(109.7250 mm, 127.0000 mm): Pad 13 [GND] of U6 on F.Cu
-    @(109.7250 mm, 126.3500 mm): Pad 14 [SPI_MOSI] of U6 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(109.7250 mm, 124.4000 mm): Pad 17 [SPI_MISO] of U6 on F.Cu
-    @(109.7250 mm, 123.7500 mm): Pad 18 [GND] of U6 on F.Cu
-[clearance]: Clearance violation (netclass 'Power' clearance 0.2500 mm; actual 0.1500 mm)
-    Rule: netclass 'Power'; Severity: error
-    @(109.7250 mm, 123.1000 mm): Pad 19 [GND] of U6 on F.Cu
-    @(109.7250 mm, 122.4500 mm): Pad 20 [<no net>] of U6 on F.Cu
 
-** Found 170 unconnected pads **
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
-    @(153.9375 mm, 103.3750 mm): Pad 2 [GND] of U3 on F.Cu
-    @(100.0000 mm, 100.0000 mm): Zone [GND] on F.Cu
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
-    @(153.9375 mm, 103.3750 mm): Pad 2 [GND] of U3 on F.Cu
-    @(100.0000 mm, 100.0000 mm): Zone [GND] on F.Cu
+** Found 164 unconnected pads **
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(153.9375 mm, 105.3750 mm): Pad 6 [+3V3] of U3 on F.Cu
@@ -323,66 +143,54 @@
     Local override; Severity: error
     @(154.6250 mm, 106.0625 mm): Pad 7 [+3V3] of U3 on F.Cu
     @(153.9375 mm, 105.3750 mm): Pad 6 [+3V3] of U3 on F.Cu
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
-    @(107.4750 mm, 156.3248 mm): Pad 1 [+3V3] of R43 on F.Cu
-    @(107.2925 mm, 154.1450 mm): Pad 1 [+3V3] of R42 on F.Cu
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
-    @(107.2925 mm, 135.2350 mm): Pad 1 [+3V3] of R32 on F.Cu
-    @(107.5375 mm, 137.4330 mm): Pad 1 [+3V3] of R33 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(107.2925 mm, 154.1450 mm): Pad 1 [+3V3] of R42 on F.Cu
     @(107.2750 mm, 150.6650 mm): Pad 1 [+3V3] of C42 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
-    @(127.2750 mm, 111.1550 mm): Pad 1 [+3V3] of C1 on F.Cu
-    @(127.2925 mm, 114.6350 mm): Pad 1 [+3V3] of R2 on F.Cu
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
     @(107.2750 mm, 131.7550 mm): Pad 1 [+3V3] of C32 on F.Cu
     @(107.2925 mm, 135.2350 mm): Pad 1 [+3V3] of R32 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
+    @(127.2750 mm, 111.1550 mm): Pad 1 [+3V3] of C1 on F.Cu
+    @(127.2925 mm, 114.6350 mm): Pad 1 [+3V3] of R2 on F.Cu
+[unconnected_items]: Missing connection between items
+    Local override; Severity: error
+    @(149.5250 mm, 114.3800 mm): Pad 1 [+3V3] of C5 on F.Cu
     @(149.6336 mm, 110.5912 mm): Pad 2 [+3V3] of U10 on F.Cu
-    @(149.5250 mm, 114.3800 mm): Pad 1 [+3V3] of C5 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
+    @(152.2925 mm, 117.8600 mm): Pad 1 [+3V3] of R9 on F.Cu
     @(154.5250 mm, 114.3800 mm): Pad 1 [+3V3] of C6 on F.Cu
-    @(152.2925 mm, 117.8600 mm): Pad 1 [+3V3] of R9 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(152.2925 mm, 117.8600 mm): Pad 1 [+3V3] of R9 on F.Cu
     @(149.5250 mm, 114.3800 mm): Pad 1 [+3V3] of C5 on F.Cu
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
-    @(112.2125 mm, 138.0350 mm): Pad 1 [+3V3] of FB1 on F.Cu
-    @(107.5375 mm, 137.4330 mm): Pad 1 [+3V3] of R33 on F.Cu
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
-    @(107.4750 mm, 156.3248 mm): Pad 1 [+3V3] of R43 on F.Cu
-    @(112.2125 mm, 156.9450 mm): Pad 1 [+3V3] of FB2 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(127.2925 mm, 114.6350 mm): Pad 1 [+3V3] of R2 on F.Cu
     @(122.2925 mm, 114.6650 mm): Pad 1 [+3V3] of R3 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
-    @(159.5425 mm, 114.3500 mm): Pad 1 [+3V3] of R1 on F.Cu
     @(154.5250 mm, 114.3800 mm): Pad 1 [+3V3] of C6 on F.Cu
+    @(159.5425 mm, 114.3500 mm): Pad 1 [+3V3] of R1 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
-    @(127.7750 mm, 142.9800 mm): Pad 1 [+3V3] of C64 on F.Cu
     @(132.7925 mm, 142.9500 mm): Pad 1 [+3V3] of R50 on F.Cu
+    @(127.7750 mm, 142.9800 mm): Pad 1 [+3V3] of C64 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(144.6000 mm, 110.2250 mm): Pad 1 [+3V3] of C2 on F.Cu
     @(149.6336 mm, 110.5912 mm): Pad 2 [+3V3] of U10 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
-    @(107.5375 mm, 137.4330 mm): Pad 1 [+3V3] of R33 on F.Cu
-    @(102.7250 mm, 142.0100 mm): Pad 2 [+3V3] of U7 on F.Cu
+    @(107.2925 mm, 135.2350 mm): Pad 1 [+3V3] of R32 on F.Cu
+    @(112.2125 mm, 138.0350 mm): Pad 1 [+3V3] of FB1 on F.Cu
+[unconnected_items]: Missing connection between items
+    Local override; Severity: error
+    @(107.2925 mm, 154.1450 mm): Pad 1 [+3V3] of R42 on F.Cu
+    @(112.2125 mm, 156.9450 mm): Pad 1 [+3V3] of FB2 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(149.6336 mm, 110.5912 mm): Pad 2 [+3V3] of U10 on F.Cu
@@ -393,32 +201,36 @@
     @(131.7750 mm, 135.9600 mm): Pad 1 [+3V3] of C50 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
-    @(123.5250 mm, 105.0750 mm): Pad 1 [+3V3] of C3 on F.Cu
     @(127.2750 mm, 111.1550 mm): Pad 1 [+3V3] of C1 on F.Cu
+    @(123.5250 mm, 105.0750 mm): Pad 1 [+3V3] of C3 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
-    @(128.2000 mm, 124.7750 mm): Pad 16 [+3V3] of U9 on F.Cu
+    @(107.2925 mm, 135.2350 mm): Pad 1 [+3V3] of R32 on F.Cu
+    @(102.7250 mm, 142.0100 mm): Pad 2 [+3V3] of U7 on F.Cu
+[unconnected_items]: Missing connection between items
+    Local override; Severity: error
     @(137.2000 mm, 124.7750 mm): Pad 8 [+3V3] of U8 on F.Cu
+    @(128.2000 mm, 124.7750 mm): Pad 16 [+3V3] of U9 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
-    @(132.7925 mm, 142.9500 mm): Pad 1 [+3V3] of R50 on F.Cu
     @(141.3500 mm, 147.1500 mm): Pad 1 [+3V3] of C15 on F.Cu
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
-    @(102.7250 mm, 123.1000 mm): Pad 2 [+3V3] of U6 on F.Cu
-    @(107.2750 mm, 131.7550 mm): Pad 1 [+3V3] of C32 on F.Cu
+    @(132.7925 mm, 142.9500 mm): Pad 1 [+3V3] of R50 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(107.2750 mm, 150.6650 mm): Pad 1 [+3V3] of C42 on F.Cu
     @(102.7250 mm, 142.0100 mm): Pad 2 [+3V3] of U7 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
+    @(102.7250 mm, 123.1000 mm): Pad 2 [+3V3] of U6 on F.Cu
+    @(107.2750 mm, 131.7550 mm): Pad 1 [+3V3] of C32 on F.Cu
+[unconnected_items]: Missing connection between items
+    Local override; Severity: error
     @(127.2925 mm, 114.6350 mm): Pad 1 [+3V3] of R2 on F.Cu
     @(128.2000 mm, 124.7750 mm): Pad 16 [+3V3] of U9 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
-    @(128.2000 mm, 124.7750 mm): Pad 16 [+3V3] of U9 on F.Cu
     @(131.7750 mm, 135.9600 mm): Pad 1 [+3V3] of C50 on F.Cu
+    @(128.2000 mm, 124.7750 mm): Pad 16 [+3V3] of U9 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(151.7750 mm, 154.3850 mm): Pad 1 [+3V3] of TP3 on F.Cu
@@ -441,8 +253,8 @@
     @(168.2925 mm, 152.1150 mm): Pad 1 [+3V3] of R12 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
-    @(101.2500 mm, 102.5200 mm): Pad 2 [+3V3] of U1 on F.Cu
     @(102.7250 mm, 123.1000 mm): Pad 2 [+3V3] of U6 on F.Cu
+    @(101.2500 mm, 102.5200 mm): Pad 2 [+3V3] of U1 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(140.1750 mm, 102.6250 mm): Pad 1 [EN] of SW1 on F.Cu
@@ -475,14 +287,6 @@
     Local override; Severity: error
     @(101.2500 mm, 107.6000 mm): Pad 6 [DRDY1] of U1 on F.Cu
     @(102.7250 mm, 122.4500 mm): Pad 1 [DRDY1] of U6 on F.Cu
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
-    @(102.7250 mm, 122.4500 mm): Pad 1 [DRDY1] of U6 on F.Cu
-    @(109.3625 mm, 137.4330 mm): Pad 2 [DRDY1] of R33 on F.Cu
-[unconnected_items]: Missing connection between items
-    Local override; Severity: error
-    @(102.7250 mm, 141.3600 mm): Pad 1 [DRDY2] of U7 on F.Cu
-    @(109.3000 mm, 156.3248 mm): Pad 2 [DRDY2] of R43 on F.Cu
 [unconnected_items]: Missing connection between items
     Local override; Severity: error
     @(101.2500 mm, 108.8700 mm): Pad 7 [DRDY2] of U1 on F.Cu

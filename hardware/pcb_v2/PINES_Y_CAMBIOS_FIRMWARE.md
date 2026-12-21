@@ -9,8 +9,8 @@
 | SPI MISO | IO19 | Antes estaba en GPIO12, un pin de strapping que podía cambiar el voltaje de la flash al arrancar |
 | RTD1 CS | IO25 | Antes estaba en GPIO2 (strapping). Tiene pull-up de 10 kΩ |
 | RTD2 CS | IO26 | Pull-up de 10 kΩ |
-| RTD1 DRDY | IO34 | Solo entrada, sin pull-up interno: R33 de 10 kΩ a 3V3. Tipo de salida del DRDY del MAX31865 pendiente de confirmar en la hoja de datos |
-| RTD2 DRDY | IO35 | Solo entrada: R43 de 10 kΩ a 3V3 |
+| RTD1 DRDY | IO34 | Solo entrada, sin pull-up interno. No hace falta: según la hoja de datos del MAX31865, DRDY es «Active-Low Push-Pull Data-Ready Output» (pin 18 en la numeración citada; en el SSOP-20 de U6/U7 el símbolo de KiCad lo pone en el pin 1). Por eso se quitaron R33 y R43 |
+| RTD2 DRDY | IO35 | Solo entrada; DRDY push-pull, sin pull-up (igual que RTD1) |
 | RS485 RO, entrada UART | IO16 | Usar UART2 |
 | RS485 DI, salida UART | IO17 | UART2 |
 | RS485 DE/RE | IO4 | Pin de arranque (solo elige la variante del modo descarga): R13 de 10 kΩ a GND, así el SP3485 recibe durante el reset. 1 = transmitir, 0 = recibir. Usar el modo RS485 de la UART o conmutarlo a mano |
