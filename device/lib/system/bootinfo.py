@@ -46,6 +46,14 @@ from system import events, rtcstate
 from system.bootview import LEVEL_TEXT, as_dict, degraded_text  # noqa: F401 — API previa
 
 RESET_STATE_REG = 0x3FF48034
+# Pines de arranque (0.7.9): GPIO_STRAP_REG guarda lo que el chip leyó en esos pines
+# en su último reset de sistema (encendido, EN, brownout, watchdog RTC). Es el
+# "boot:0x13" que imprime el ROM. Bits 5..0 = GPIO12 (MTDI), GPIO0, GPIO2, GPIO4,
+# GPIO15 (MTDO), GPIO5. Normal 0x13; GPIO0 = 0 y GPIO2 = 0 → descarga (0x03). En
+# esta placa GPIO2 (CS RTD1) y GPIO5 (CS RTD2) suben por el MAX31865 y GPIO15 tiene
+# el LED a GND: lo esperado es 0x1b (o 0x19 si el LED baja MTDO).
+STRAP_REG = 0x3FF44038
+STRAP_PINS = ("gpio12", "gpio0", "gpio2", "gpio4", "gpio15", "gpio5")   # bit 5 → bit 0
 LOOP_N = 3
 LOOP_N2 = 8
 LOOP_WINDOW_S = bs.LOOP_WINDOW_S
@@ -70,6 +78,20 @@ def read_raw():
         return machine.mem32[RESET_STATE_REG] & 0x3F
     except Exception:  # noqa: BLE001 — CPython / otro chip
         return None
+
+
+def read_strap():
+    try:
+        return machine.mem32[STRAP_REG] & 0x3F
+    except Exception:  # noqa: BLE001 — CPython / otro chip
+        return None
+
+
+def strap_pins(v):
+    """0x1b → {"gpio12": 0, "gpio0": 1, "gpio2": 1, …} (None si no se leyó)."""
+    if v is None:
+        return None
+    return {n: (v >> (5 - i)) & 1 for i, n in enumerate(STRAP_PINS)}
 
 
 def idf_name(r, c, planned):
@@ -125,6 +147,7 @@ def record(now=None):
     why = st.get("why")
     bs.idf = idf = idf_name(raw, cause, why is not None)
     bs.prev = prev = st.get("sg")
+    bs.strap = read_strap()
     try:
         bs.gpio0 = machine.Pin(0, machine.Pin.IN, machine.Pin.PULL_UP).value()
     except Exception:  # noqa: BLE001
@@ -158,8 +181,9 @@ def record(now=None):
     # paso riesgoso en curso (risk=: sync:tls:<host>, ble_init…).
     at = st.get("su")
     risk = st.get("risk")
-    detail = "#%d %s/%s(%s) gpio0=%s prev=%s%s%s n=%d%s%s" % (
-        bs.boot_no, cause, idf, raw, bs.gpio0, prev or "-", "@%ss" % at if at else "",
+    detail = "#%d %s/%s(%s) gpio0=%s strap=%s prev=%s%s%s n=%d%s%s" % (
+        bs.boot_no, cause, idf, raw, bs.gpio0,
+        "0x%02x" % bs.strap if bs.strap is not None else "?", prev or "-", "@%ss" % at if at else "",
         " risk=%s" % risk if risk else "", bn,
         " LOOP" if bs.boot_loop else "", " dg=%d" % dg if dg else "")
     bs.quiet = bn > 1             # en ciclo: solo esta línea por arranque

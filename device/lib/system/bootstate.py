@@ -14,6 +14,7 @@ raw = None          # registro de hardware (número)
 idf = None          # nombre al estilo esp_reset_reason: POWERON, BROWNOUT, PANIC…
 prev = None         # etapa alcanzada por el arranque anterior
 gpio0 = None
+strap = None        # GPIO_STRAP_REG (pines de arranque leídos en el último reset; 0.7.9)
 boots = 0           # arranques no planeados en la ventana
 boot_loop = False
 degraded = 0        # 0 normal, 1 sin BLE/WiFi baja, 2 sin radios

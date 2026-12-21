@@ -19,10 +19,20 @@ def degraded_text():
         bs.boot_no)
 
 
+def _pins(v):
+    """Pines de arranque por nombre (mismo orden de bits que system/bootinfo)."""
+    if v is None:
+        return None
+    names = ("gpio12", "gpio0", "gpio2", "gpio4", "gpio15", "gpio5")
+    return {n: (v >> (5 - i)) & 1 for i, n in enumerate(names)}
+
+
 def as_dict():
     dg = bs.degraded
     return {"cause": bs.cause, "idf": bs.idf, "raw": bs.raw, "prev_stage": bs.prev,
-            "gpio0": bs.gpio0, "boots": bs.boots, "boot_loop": bs.boot_loop, "degraded": dg,
+            "gpio0": bs.gpio0, "strap": bs.strap,
+            "strap_hex": "0x%02x" % bs.strap if bs.strap is not None else None,
+            "strap_pins": _pins(bs.strap), "boots": bs.boots, "boot_loop": bs.boot_loop, "degraded": dg,
             "boot_no": bs.boot_no,
             "degraded_since_boot": bs.deg_boot.get(dg) if dg else None,
             "degraded_levels": {str(k): v for k, v in bs.deg_boot.items()} if dg else None,

@@ -194,7 +194,9 @@ TROUBLESHOOTING → Caída sin USB y Ciclo de reinicios).
 `TASK_WDT`, `INT_WDT`, `WDT`, `DEEPSLEEP`), `raw` (registro de hardware
 `RTC_CNTL_RESET_STATE_REG`, 15 = brownout), `prev_stage` (etapa que alcanzó el
 arranque anterior: `boot`, `rtd`, `wifi`, `ble`, `web`, `app`, `safe`, `sync`),
-`gpio0`, `boots` (arranques no planeados seguidos en 2 min), `boot_loop` y
+`gpio0`, desde 0.7.9 `strap` / `strap_hex` / `strap_pins` (pines de arranque que el
+chip leyó en su último reset, `GPIO_STRAP_REG`: `gpio12`, `gpio0`, `gpio2`, `gpio4`,
+`gpio15`, `gpio5`; 0x13 = normal, 0x03 = modo descarga), `boots` (arranques no planeados seguidos en 2 min), `boot_loop` y
 `degraded` (0, 1 = sin BLE y WiFi a `WIFI_TXPOWER_DEGRADED` dBm, 2 = sin radios).
 Desde 0.6.0 además: `boot_no` (número de arranque desde el último despliegue o
 corte real de energía), `degraded_since_boot` (arranque en que se activó el nivel

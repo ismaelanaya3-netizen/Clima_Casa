@@ -673,6 +673,7 @@ GPIO0. `bootinfo` separa las causas:
 | `POWERON(1)` con `prev=` presente y `#N` subiendo | pulso en EN (la RTC sobrevivió: no fue un corte real) → apoya la hipótesis |
 | `BROWNOUT(15)` o `pwron/BROWNOUT(12)` (antes `pwron/PANIC(12)`) | caída de tensión (fuente/condensadores), no el CP2102 |
 | `gpio0=0` | GPIO0 en bajo al arrancar: el transistor de DTR |
+| `strap=0x..` (0.7.9) | Pines de arranque leídos por el chip en el reset (como el `boot:0x..` del ROM). Bits 5→0: GPIO12, GPIO0, GPIO2, GPIO4, GPIO15, GPIO5. En esta placa lo esperado es `0x1b` (GPIO2 y GPIO5 en alto por los CS del MAX31865); `0x19` = el LED dejó GPIO15 en bajo; con GPIO0 en 0 el chip no habría arrancado la app. Un valor que cambia entre arranques = un pin de arranque a medio nivel |
 | `POWERON(1)` con `prev=-` y `#1` | corte real de energía (la RTC se perdió) |
 
 Prueba de confirmación: desoldar o puentear la resistencia de base de los

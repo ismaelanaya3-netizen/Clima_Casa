@@ -34,8 +34,11 @@ class _Pin:
 
 class _Mem:
     v = 15
+    strap = 0x1b
 
     def __getitem__(self, addr):
+        if addr == bootinfo.STRAP_REG:
+            return 0xFF00 | _Mem.strap          # bits altos: se descartan
         assert addr == bootinfo.RESET_STATE_REG
         return 0xF000 | _Mem.v      # bits altos = CPU APP: se descartan
 
@@ -53,7 +56,7 @@ class TestBootInfo(unittest.TestCase):
         self._add = events.add
         self.addCleanup(setattr, events, "add", self._add)
         self.addCleanup(setattr, bootstate, "quiet", False)
-        for k in ("cause", "raw", "idf", "prev", "gpio0"):     # estado del módulo: no contagiar
+        for k in ("cause", "raw", "idf", "prev", "gpio0", "strap"):     # estado del módulo: no contagiar
             self.addCleanup(setattr, bootstate, k, None)
         self.addCleanup(setattr, bootstate, "degraded", 0)
         self.addCleanup(setattr, bootstate, "boot_no", 0)
@@ -140,6 +143,27 @@ class TestBootInfo(unittest.TestCase):
         self.assertEqual(bootstate.degraded, 1)
         self.assertEqual(rtcstate.read()["bn"], "2")
         self.assertEqual(events.recent(self.path), [])
+
+
+class TestStrap(TestBootInfo):
+    """0.7.9: pines de arranque (GPIO_STRAP_REG) en cada arranque."""
+
+    def test_strap_in_line_and_status(self):
+        from system import bootview
+        _Mem.strap = 0x19
+        d = self.boot(1000, raw=1)
+        self.assertIn(" strap=0x19 ", d)
+        r = bootview.as_dict()
+        self.assertEqual((r["strap"], r["strap_hex"]), (0x19, "0x19"))
+        self.assertEqual(r["strap_pins"], {"gpio12": 0, "gpio0": 1, "gpio2": 1, "gpio4": 0,
+                                           "gpio15": 0, "gpio5": 1})
+        _Mem.strap = 0x1b
+
+    def test_decode(self):
+        self.assertEqual(bootinfo.strap_pins(0x13)["gpio0"], 1)        # arranque normal
+        p = bootinfo.strap_pins(0x03)                                  # modo descarga
+        self.assertEqual((p["gpio0"], p["gpio2"], p["gpio15"], p["gpio5"]), (0, 0, 1, 1))
+        self.assertIsNone(bootinfo.strap_pins(None))
 
 
 if __name__ == "__main__":
