@@ -1,0 +1,43 @@
+Comment,Designator,Footprint,LCSC Part #,Cantidad
+ESP32-WROOM-32E-N16,U1,ESP32-WROOM-32D,por verificar,1
+100n,"C1,C5,C10,C31,C32,C33,C41,C42,C43,C50,C60,C61,C62,C63,C64",C_0805_2012Metric,C49678,15
+22u/10V,"C2,C11,C12,C15",C_1206_3216Metric,por verificar,4
+220u/10V,C3,CP_Elec_6.3x5.4,por verificar,1
+10k,"R1,R2,R3,R10,R11,R32,R42",R_0805_2012Metric,C17414,7
+1u,"C4,C6",C_0805_2012Metric,por verificar,2
+RESET,SW1,SW_SPST_TL3342,por verificar,1
+BOOT,SW2,SW_SPST_TL3342,por verificar,1
+1k,"R4,R9",R_0805_2012Metric,C17513,2
+LED_STAT,D1,LED_0805_2012Metric,por verificar,1
+USB-C,J1,USB_C_Receptacle_HRO_TYPE-C-31-M-12,C165948,1
+5.1k,"R5,R6",R_0805_2012Metric,C27834,2
+USBLC6-2SC6,U2,SOT-23-6,C7519,1
+CP2102N-A02-GQFN24,U3,QFN-24-1EP_4x4mm_P0.5mm_EP2.6x2.6mm,por verificar,1
+22.1k,R7,R_0805_2012Metric,por verificar,1
+47.5k,R8,R_0805_2012Metric,por verificar,1
+MMBT3904,"Q1,Q2",SOT-23,C20526,2
+VIN 5-24V,J2,"TerminalBlock_Phoenix_PT-1,5-2-3.5-H_1x02_P3.50mm_Horizontal",por verificar,1
+1.5A hold 30V,F1,Fuse_1206_3216Metric,por verificar,1
+SS34,"D2,D4,D5",D_SMA,C8678,3
+SMBJ24CA,D3,D_SMB,por verificar,1
+47u/35V,C7,CP_Elec_6.3x7.7,por verificar,1
+10u/50V,C8,C_1206_3216Metric,por verificar,1
+100n/50V,C9,C_0805_2012Metric,C49678,1
+AP63205WU-7,U4,TSOT-23-6,por verificar,1
+4.7uH 3A,L1,L_Bourns_SRN6045TA,por verificar,1
+100u/16V,C13,CP_Elec_6.3x5.4,por verificar,1
+10u,C14,C_0805_2012Metric,por verificar,1
+AP7361C-33E-13,U5,SOT-223-3_TabPin2,por verificar,1
+2k,R12,R_0805_2012Metric,por verificar,1
+LED_PWR,D6,LED_0805_2012Metric,por verificar,1
+MAX31865AAP+,"U6,U7",SSOP-20_5.3x7.2mm_P0.65mm,por verificar,2
+600R@100MHz,"FB1,FB2",L_0805_2012Metric,por verificar,2
+430R 0.1%,"R31,R41",R_0805_2012Metric,por verificar,2
+PT100 1,J3,"TerminalBlock_Phoenix_PT-1,5-4-3.5-H_1x04_P3.50mm_Horizontal",por verificar,1
+PT100 2,J4,"TerminalBlock_Phoenix_PT-1,5-4-3.5-H_1x04_P3.50mm_Horizontal",por verificar,1
+SP3485EN-L/TR,U8,SOIC-8_3.9x4.9mm_P1.27mm,C8963,1
+20k,"R50,R51",R_0805_2012Metric,por verificar,2
+120R,R52,R_0805_2012Metric,por verificar,1
+RS485 A B GND,J5,"TerminalBlock_Phoenix_PT-1,5-3-3.5-H_1x03_P3.50mm_Horizontal",por verificar,1
+MAX3232ESE+T,U9,SOIC-16_3.9x9.9mm_P1.27mm,por verificar,1
+RS232 TX RX GND,J6,"TerminalBlock_Phoenix_PT-1,5-3-3.5-H_1x03_P3.50mm_Horizontal",por verificar,1
