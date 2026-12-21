@@ -205,6 +205,27 @@ intentar en vivo. Con `SYNC_DRY_RUN = True` el envío en vivo manda
 `APPS_SCRIPT_URL` en `secrets.py`, HEAD a los hosts de prueba. Resultado en
 `/api/status` → `sync.live` y `/sync_live.json`.
 
+### tlstest de 0.7.6 y cambios de 0.7.7
+
+Con carga: `head` sin gate 20/20 (0 ENOMEM, 0 reintentos, margen vivo mín
+5 520 B); `head` con gate 17 en vivo + 3 gate (2 por crecimiento del montón antes
+de api.telegram.org, 1 por bloque 16 384 < 18 432 B antes de googleusercontent),
+0 fallos; `tg` 20/20, margen mín 5 952 B. El ENOMEM de 0.7.5 desapareció con el
+TIME_WAIT corto. Quedaron 5–6 errores en el generador de carga.
+
+| Cambio 0.7.7 | Dónde |
+|---|---|
+| plazo de lectura de la petición durante el envío de 1 s a 3 s (`WEB_SYNC_READ_S`): el handshake bloquea el bucle ~1 s y con 1 s vencía → cierre sin respuesta; ahora se cuenta (`web.hold_lost`) y tlstest muestra `http_dropped` / `http_lost` | `web/server.py`, `config.py` |
+| dashboard: una conexión cortada se reintenta cada 3 s hasta 6 veces (~20 s) con «· reconectando…»; solo después «Sin conexión» (las tarjetas nunca se vacían) | `www/index.html` |
+| UN contexto con varias CA: `load_verify_locations` agrega a la cadena (comprobado en MicroPython 1.23); `all` usa gts + godaddy y `head` todas las de `SYNC_TEST_HOSTS`: no se crea otro contexto a mitad del envío (ahí crecía el montón) | `sync/tlsctx.py`, `sync/post.py` |
+| tlstest valida la configuración antes de empezar (URL y token de Apps Script, token de Telegram, hora, WiFi) y se corta si el mismo error de configuración se repite 2 veces | `sync/tlstest.py` |
+| criterio final con gate: OK + gate = N, 0 fallos reales, margen vivo ≥ 5 120 B; `gc_grew` (memwatch) es el dato de crecimientos (`health.growths` no ve los transitorios) | `sync/tlstest.py`, `tools/devtests.py` |
+
+Por qué no se reutiliza el contexto entre envíos: los ~2,2 KB de la fase de
+contexto son el propio objeto `SSLContext` (configuración de mbedTLS, entropía y
+DRBG dentro del objeto Python). Guardarlo entre envíos ocuparía eso y la CA
+analizada en ESP-IDF todo el tiempo, sin bajar el pico del envío.
+
 ### tlstest de 0.7.5 y cambios de 0.7.6
 
 Sin carga: 20/20, margen vivo mínimo 7 328 B, 0 crecimientos, `idf_pre_hs_min`

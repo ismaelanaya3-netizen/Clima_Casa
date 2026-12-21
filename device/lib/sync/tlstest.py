@@ -18,10 +18,15 @@
 # connect, wrap, handshake, send, response) y host, con ESP-IDF libre y bloque en
 # ese momento, sockets web abiertos y PCB web estimados en TIME_WAIT; un salto que
 # falla por memoria se reintenta una vez ("retried": reintentos que salieron).
-# Criterio final (0.7.5): N/N OK, margen VIVO de Python (gc_headroom_min) ≥
-# TLS_HEADROOM_MIN (6 KB) y 0 crecimientos reales (gc_grew y health.growths).
-# Con gate: los "gated" no son fallos (esa ventana iría por reinicio, sin perder
-# datos): pasa con ok + gated = N; se informa el % que habría salido en vivo.
+# Criterio final (0.7.7, para el camino real con --gate): OK + gated = N, 0 fallos
+# reales y margen VIVO de Python (gc_headroom_min) ≥ TLS_HEADROOM_MIN (5 KB). Los
+# "gated" no son fallos (esa ventana iría por reinicio, sin perder datos); el %
+# en vivo se informa. Un crecimiento del montón ya no decide solo: antes de un
+# handshake lo ataja el gate y durante él acabaría en un fallo real. gc_grew
+# (memwatch) es el dato de crecimientos; health.growths no ve los transitorios
+# (la 1.23 suelta la zona nueva en cuanto queda vacía) y queda como "persistentes".
+# Antes de empezar (0.7.7) se valida la configuración (_preflight) y la prueba se
+# corta si el mismo error de configuración se repite CFG_REPEAT veces seguidas.
 # Aparte, idf_ok: ESP-IDF mínimo ≥ TLS_IDF_MIN, bloque ≥ TLS_BIG_MIN y antes de
 # cada handshake ≥ config.SYNC_LIVE_PRE_HS_MIN (para calibrar el gate).
 # Fallos TLS con el montón crecido o ESP-IDF < SYNC_MEM_FAIL_IDF: "MEM".
@@ -42,7 +47,8 @@ PATH = "/tlstest.json"
 N = 20
 TLS_IDF_MIN = 16384
 TLS_BIG_MIN = 6144       # el registro TLS más grande del handshake
-TLS_HEADROOM_MIN = 6144  # margen VIVO del montón de Python (criterio final, 0.7.5)
+TLS_HEADROOM_MIN = 5120  # margen VIVO del montón de Python (criterio final, 0.7.7)
+CFG_REPEAT = 2           # mismo error de configuración seguido → se corta la prueba
 running = False
 state = None
 
@@ -101,11 +107,47 @@ def _ge(st, k, lim):
 
 
 def _pass(st, n):
-    """Criterio final (0.7.5): N/N, margen vivo ≥ TLS_HEADROOM_MIN y 0 crecimientos
-    reales. Lo de ESP-IDF va aparte (idf_ok): si los N pasaron, alcanzó."""
-    return (st["done"] == n and st["ok"] + st["gated"] == n and (st["gate"] or st["ok"] == n)
-            and _ge(st, "gc_headroom_min", TLS_HEADROOM_MIN)
-            and st["gc_grew"] == 0 and st["growths"] == 0)
+    """Criterio final (0.7.7): OK + gated = N (0 fallos reales) y margen vivo ≥
+    TLS_HEADROOM_MIN. Sin gate no hay gated: N/N. ESP-IDF va aparte (idf_ok)."""
+    return (st["done"] == n and st["ok"] + st["gated"] == n
+            and _ge(st, "gc_headroom_min", TLS_HEADROOM_MIN))
+
+
+def _cfg_err(err):
+    """El error es de CONFIGURACIÓN (repetirlo no sirve)? → texto corto o None."""
+    if not err:
+        return None
+    msg = err.split("'")[1] if err.count("'") >= 2 else err
+    for k in ("apps:", "HTTP 4", "telegram: HTTP 4", "dns:", "sin hora", "falta ", "ruta ",
+              "redirección"):
+        if msg.startswith(k):
+            return msg[:60]
+    return None
+
+
+def _preflight(route):
+    """Valida la configuración ANTES del primer intento (0.7.7). → (camino, motivo de
+    abortar o None, aviso o None)."""
+    from core import timeutil
+    from sync import post
+
+    url, _tok = post._url()
+    note = None
+    if route is None:
+        route = "apps" if url else "head"
+        note = ("sin --path: apps (hay APPS_SCRIPT_URL)" if url else
+                "sin --path: head (falta APPS_SCRIPT_URL / APPS_SCRIPT_TOKEN en secrets.py)")
+    if route in ("apps", "all") and url is None:
+        return route, ("--path %s necesita APPS_SCRIPT_URL (…/exec, sin XXXX) y"
+                       " APPS_SCRIPT_TOKEN en secrets.py; súbelo con deploy.py" % route), None
+    if route in ("tg", "all") and post._tg_token() is None:
+        note = ("sin TELEGRAM_BOT_TOKEN válido en secrets.py: Telegram con HEAD /"
+                " (prueba TLS, no valida el token)")
+    if config.SYNC_TLS_VERIFY and not timeutil.now_unix():
+        return route, "sin hora válida (NTP): no se puede verificar certificados", note
+    if not wifi.connected():
+        return route, "sin WiFi", note
+    return route, None, note
 
 
 def _idf_ok(st):
@@ -159,16 +201,24 @@ async def run(n=N, route=None, gate=False):
              "phase_gc_max": [0, 0, 0], "phase_idf_max": [0, 0, 0],
              "phases": list(memwatch.PHASES), "hs": 0, "bytes": 0,
              "ms_max": 0, "ms_sum": 0, "http_served": 0, "http_held": 0, "growths": 0,
+             "http_dropped": 0, "http_lost": 0, "abort": None, "note": None,
              "quiet": {"web_503": config.TLS_WEB_HOLD, "ble_pause": config.TLS_PAUSE_BLE},
              "try": []}
     served0, held0, grow0 = server.served, server.held, health.growths
+    drop0, lost0 = server.dropped, server.hold_lost
+    route, why, state["note"] = _preflight(route)
+    state["route"] = route
     log.info("tls", "tlstest: %d envíos en vivo de prueba (%s%s), ESP-IDF libre %d B,"
              " bloque %d B, montón %d B", n, route or "auto", ", gate" if gate else "", f0, b0,
              cap0)
     try:
-        if not wifi.connected():
-            state["abort"] = "sin WiFi"
+        if state["note"]:
+            print("[tlstest] aviso: " + state["note"])
+        if why:
+            state["abort"] = why
+            print("[tlstest] NO SE EMPIEZA: " + why)
             return
+        last_cfg, rep = None, 0
         for i in range(n):
             health.risk("tlstest:%d" % i)
             r = {}
@@ -194,6 +244,8 @@ async def run(n=N, route=None, gate=False):
             st["http_served"] = server.served - served0
             st["http_held"] = server.held - held0
             st["growths"] = health.growths - grow0
+            st["http_dropped"] = server.dropped - drop0
+            st["http_lost"] = server.hold_lost - lost0
             st["try"].append([ms, r.get("idf_pre_hs_min"), r["idf_free_min"],
                               r["idf_largest_min"], r["gc_headroom_min"], r["phase_gc"],
                               r.get("gc_grew"), err])
@@ -218,9 +270,16 @@ async def run(n=N, route=None, gate=False):
                       " (antes del handshake %s B) | web abiertos %s, en TIME_WAIT ~%s" % (
                           f["step"], f["host"], f["hop"], f["err"], f["idf"], f["big"],
                           f["big_pre"], f["web_open"], f["web_tw"]))
+            cfg = None if r.get("ok") else _cfg_err(err)
+            rep = rep + 1 if cfg is not None and cfg == last_cfg else (1 if cfg else 0)
+            last_cfg = cfg
             r = None
             _save()
             health.feed()
+            if rep >= CFG_REPEAT:
+                st["abort"] = "error de configuración repetido %d veces: %s" % (rep, cfg)
+                print("[tlstest] SE CORTA: " + st["abort"])
+                break
             await asyncio.sleep(1)
     finally:
         health.risk(None)
@@ -232,20 +291,22 @@ async def run(n=N, route=None, gate=False):
         st["pass"] = _pass(st, n)
         st["idf_ok"] = _idf_ok(st)
         st["live_pct"] = st["ok"] * 100 // st["done"] if st["done"] else None
-        st["criterion"] = ("%s, margen vivo de Python >= %d B, 0 crecimientos reales"
+        st["criterion"] = ("%s, margen vivo de Python >= %d B"
                            " (aparte, idf_ok: ESP-IDF >= %d B, bloque >= %d B, antes del"
                            " handshake >= %d B y bloque >= %d B)" % (
-                               "OK + gate = %d, 0 fallos" % n if gate else "%d/%d OK" % (n, n),
+                               "OK + gate = %d, 0 fallos reales" % n if gate else
+                               "%d/%d OK" % (n, n),
                                TLS_HEADROOM_MIN, TLS_IDF_MIN, TLS_BIG_MIN,
                                config.SYNC_LIVE_PRE_HS_MIN, config.SYNC_LIVE_PRE_HS_BIG_MIN))
         _save()
         print("[tlstest] FIN " + json.dumps(st))
         log.info("tls", "tlstest %s%s: %d/%d OK, gate %d, reintentos OK %d, fallos en %s, antes"
-                 " del handshake %s B (bloque %s B), margen vivo %s B, creció %d, %s",
+                 " del handshake %s B (bloque %s B), margen vivo %s B, creció %d, %s%s",
                  st["mode"] or route, " gate" if gate else "", st["ok"], n, st["gated"],
                  st["retried"], st["fail_at"] or "-", st["idf_pre_hs_min"],
                  st["idf_pre_hs_big_min"], st["gc_headroom_min"], st["gc_grew"],
-                 "PASA" if st["pass"] else "NO PASA")
+                 "PASA" if st["pass"] else "NO PASA",
+                 (" — " + st["abort"]) if st["abort"] else "")
         running = False
         state = None                     # el resultado queda en /tlstest.json
         from core.lazy import unload

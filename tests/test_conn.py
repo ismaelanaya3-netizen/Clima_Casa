@@ -136,7 +136,8 @@ class TestRoutes(TestSend):
         r = asyncio.run(post.send(self.store, True, route="all"))
         self.assertTrue(r["ok"], r)
         self.assertEqual([h[1] for h in r["hops"]], [302, 200, 200])
-        self.assertEqual(self.ctxs, 3)                       # + gts (Apps Script) + godaddy
+        self.assertEqual(self.ctxs, 2)                       # + UNO con gts y godaddy (0.7.7)
+        self.assertEqual(self.cas[-1], ("gts", "godaddy"))
 
     def test_telegram_without_token_heads(self):
         self.open_tg()

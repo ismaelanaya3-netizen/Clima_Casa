@@ -127,6 +127,12 @@ está bajo `HTTP_IDF_FLOOR` (5 KB) se esperan los ACK (hasta `HTTP_IDF_WAIT_MS`,
 antes del siguiente. **Clientes propios (Roku, scripts): reintentar ante 503** y no
 abrir conexiones en paralelo.
 
+**Conexión cortada sin respuesta (0.7.7).** Durante un envío la tarjeta puede
+cerrar una conexión sin responder (más de `WEB_SYNC_MAX_OPEN` sockets, o la petición
+no llegó entera en `WEB_SYNC_READ_S`). Un cliente (dashboard, Clima TV) debe
+tratarlo como el 503 de sincronización: conservar los últimos valores y reintentar
+cada ~3 s durante ~20 s antes de mostrar un error.
+
 **503 de sincronización (desde 0.7.5).** Durante un envío en vivo (`SYNC_MODE =
 "live"`, ~7–10 s, también durante `tlstest`) TODA petición recibe `503` con
 `Retry-After: 10`, `X-Clima-Sync: 1` y, en `/api/*`, el cuerpo
@@ -280,7 +286,11 @@ con un 4.º valor: el bloque mayor de ESP-IDF antes de ese handshake. `tlstest`
 añade `route`, `gate`, `gated`, `live_pct`, `retries`, `retried`, `fail_at`
 (`paso@host` → veces), `last_fail` e `idf_pre_hs_big_min`; con `gate`, `pass` =
 OK + gated = N sin fallos. `web` añade `dropped` (sockets cerrados sin respuesta
-durante un envío) y `tw` (PCB web estimados en TIME_WAIT). Con
+durante un envío) y `tw` (PCB web estimados en TIME_WAIT). Desde 0.7.7: `web.hold_lost`
+(peticiones no leídas a tiempo durante un envío, cerradas sin respuesta) y, en
+`tlstest`, `abort` (motivo si no empezó o se cortó), `note` (aviso de la
+validación previa), `http_dropped` y `http_lost`; `pass` = OK + gated = N y margen
+vivo ≥ 5 120 B. Con
 `SYNC_DRY_RUN = False`, un paso del modo envío por reinicio es `apps_script` con
 `post` = el mismo resultado.
 

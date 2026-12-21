@@ -8,15 +8,16 @@
 #   y con BLE activo quedan ~10 KB libres. Por eso:
 #     · UNA respuesta a la vez (config.HTTP_MAX_CONN); otra petición: 503 +
 #       Retry-After. Envío TLS (hold): 503 con Retry-After: 10 y X-Clima-Sync: 1,
-#       petición leída con plazo corto (WEB_SYNC_READ_S) y como mucho
-#       WEB_SYNC_MAX_OPEN sockets (0.7.6; el resto se cierra sin respuesta: dropped);
+#       petición leída en WEB_SYNC_READ_S (0.7.7: 3 s; con 1 s el handshake, que
+#       bloquea el bucle ~1 s, la hacía vencer: cierre sin respuesta = hold_lost) y
+#       como mucho WEB_SYNC_MAX_OPEN sockets (el resto se cierra: dropped);
 #     · FRENO POR MEMORIA: un trozo (HTTP_CHUNK) solo se escribe si ESP-IDF libre
 #       alcanza HTTP_IDF_FLOOR + 2 × trozo; si no, se espera a los ACK; si en
 #       HTTP_IDF_WAIT_MS no vuelve, se ABORTA la respuesta. Sin memoria al
 #       empezar: 503. Así lwIP nunca se llena (ni drain() ni el FIN se atascan).
-#     · PLAZOS: petición HTTP_TIMEOUT_S, respuesta HTTP_RESPONSE_MAX_S. CIERRE: lwip_close() BLOQUEA hasta encolar el FIN (risk=web:close en la
-#       RTC). Quien cierra primero (este servidor) deja el PCB en TIME_WAIT
-#       2 × TCP_MSL; tw() lo estima con los cierres recientes (0.7.6).
+#     · PLAZOS: petición HTTP_TIMEOUT_S, respuesta HTTP_RESPONSE_MAX_S. CIERRE:
+#       lwip_close() BLOQUEA hasta el FIN (risk=web:close); quien cierra primero
+#       deja el PCB en TIME_WAIT 2 × TCP_MSL (tw() lo estima, 0.7.6).
 #     · WATCHDOG LÓGICO (web/watchdog.py): respuesta > HTTP_BUSY_MAX_S → se
 #       cancela; rechazos sin nada servido en HTTP_STALL_S → reinicio del
 #       servidor; otro HTTP_STALL_S igual → reinicio de la tarjeta (web_hung).
@@ -30,6 +31,7 @@
 import asyncio
 import gc
 import os
+import time
 
 import config
 from system import health, log
@@ -61,6 +63,7 @@ hold = False        # envío TLS en curso: 503 a todo, sin contar como rechazo
 held = 0            # 503 por hold
 refused = 0         # cerradas sin respuesta: demasiados sockets abiertos
 dropped = 0         # … de ellas, durante un envío (WEB_SYNC_MAX_OPEN)
+hold_lost = 0       # durante un envío: petición no leída a tiempo (cerrada sin respuesta)
 _closes, _nclose = [0] * 16, 0   # ticks de los últimos cierres (tw())
 errors = 0
 idf_min_resp = None     # ESP-IDF libre mínimo medido durante respuestas
@@ -253,12 +256,9 @@ async def _read_request(reader):
 async def _busy(writer, req):
     """503 mientras hay otra respuesta en curso (o un envío TLS: hold)."""
     global rejected, held
-    if hold:
-        held += 1           # no cuenta para el watchdog (HTTP_STALL_S)
-    else:
-        rejected += 1
-    # envío en curso (0.7.5): X-Clima-Sync: 1 y "sync": true → el cliente conserva lo
-    # último y espera Retry-After (el envío dura ~7–10 s), sin mostrar error
+    held, rejected = (held + 1, rejected) if hold else (held, rejected + 1)  # held: sin watchdog
+    # envío (0.7.5): X-Clima-Sync: 1 y "sync": true → el cliente conserva lo último y
+    # espera Retry-After (el envío dura ~7–10 s), sin mostrar error
     extra = [("Retry-After", "10" if hold else "1"), ("Cache-Control", "no-store"),
              ("X-Clima-Sync", "1" if hold else "0")]
     if req.path.startswith("/api/"):
@@ -292,8 +292,8 @@ async def _respond(writer, req):
 
 
 async def _handle(reader, writer):
-    global active, busy, served, errors, refused, idf_min_last, aborted, mem_busy, dropped
-    global _task, _busy_ms, _last_served_ms, _waiting_mark
+    global active, busy, served, errors, refused, idf_min_last, aborted, mem_busy
+    global _task, _busy_ms, _last_served_ms, _waiting_mark, dropped, hold_lost
     if active >= (config.WEB_SYNC_MAX_OPEN if hold else config.HTTP_MAX_OPEN):
         refused += 1                 # ni siquiera se lee: cerrar libera lo antes posible
         dropped += 1 if hold else 0
@@ -332,6 +332,8 @@ async def _handle(reader, writer):
         if mine:
             aborted += 1
             log.warn("web", "respuesta cortada: más de %d s", config.HTTP_RESPONSE_MAX_S)
+        elif hold:
+            hold_lost += 1
     except asyncio.CancelledError:
         pass                         # watchdog lógico
     except OSError:
@@ -373,14 +375,10 @@ def tw():
 
 
 def _now():
-    import time
-
     return time.ticks_ms() if hasattr(time, "ticks_ms") else int(time.time() * 1000)
 
 
 def _age(t0):
-    import time
-
     return time.ticks_diff(_now(), t0) if hasattr(time, "ticks_diff") else _now() - t0
 
 
@@ -397,4 +395,5 @@ def stats():
             "active": active, "busy": busy, "idf_min_resp": idf_min_resp,
             "idf_min_last": idf_min_last, "idf_waits": idf_waits, "idf_wait_ms": idf_wait_ms,
             "aborted": aborted, "mem_busy": mem_busy, "wd_cancels": wd_cancels,
-            "restarts": restarts, "held": held, "dropped": dropped, "tw": tw()}
+            "restarts": restarts, "held": held, "dropped": dropped, "hold_lost": hold_lost,
+            "tw": tw()}

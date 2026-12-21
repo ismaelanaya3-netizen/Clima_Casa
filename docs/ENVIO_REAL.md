@@ -74,6 +74,19 @@ envío en vivo y `tlstest --path apps` mandan `{"token": …, "test": true}`, y
 escribir; el modo por reinicio solo abre TLS a los hosts de prueba.
 `tlstest --path tg` llama a `getMe` (valida el token del bot) y no manda mensajes.
 
+Con `SYNC_DRY_RUN = False` cada envío manda un lote de registros de 5 min
+(`SYNC_LIVE_BATCH` = 72, 6 h) con `ts > cursor`. `Code.gs` escribe una fila por
+registro en la pestaña del mes local (`2026-12`; la crea con encabezado si no
+existe): `ts`, `fecha_utc`, `fecha_local` y `<canal>_t` / `<canal>_h` (vacío si
+ese canal no tenía dato). Un `ts` que ya está en la pestaña se salta (no duplica).
+El cursor empieza en 0: el primer envío real empieza por el registro **más viejo**
+guardado y se pone al día de a 72 por envío.
+
+Probar el camino real desde la tarjeta (0.7.7): con `APPS_SCRIPT_URL` y
+`APPS_SCRIPT_TOKEN` en `secrets.py` y `deploy.py` hecho,
+`python tools/deploy.py tlstest --load http://<ip> --path apps --gate`. Si falta
+algo, la prueba no empieza y dice qué.
+
 
 ## D. Fase 5 (firmware, mío)
 

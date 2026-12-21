@@ -172,6 +172,7 @@ class TestSend(unittest.TestCase):
             setattr(obj, name, val)
         tlsctx.drop()
         self.ctxs = 0
+        self.cas = []
         self.log = []
         self.reply = None
 
@@ -184,6 +185,7 @@ class TestSend(unittest.TestCase):
 
     def fake_ctx(self, ca, verify):
         self.ctxs += 1
+        self.cas.append(ca)
         return object()
 
     async def fake_open(self, c, host):
@@ -271,8 +273,9 @@ class TestSend(unittest.TestCase):
         r = asyncio.run(post.send(self.store, True))
         self.assertEqual(r["mode"], "head")
         self.assertEqual(len(r["hops"]), len(config.SYNC_TEST_HOSTS))
-        # agrupados por CA: un contexto por CA distinta, no uno por host
-        self.assertEqual(self.ctxs, len(set(c for _h, c in config.SYNC_TEST_HOSTS)))
+        # UN contexto con todas las CA (0.7.7), no uno por CA ni por host
+        self.assertEqual(self.ctxs, 1)
+        self.assertEqual(set(self.cas[0]), set(c for _h, c in config.SYNC_TEST_HOSTS))
         r = asyncio.run(post.send(self.store, False))
         self.assertFalse(r["ok"])
         self.assertIn("APPS_SCRIPT_URL", r["error"])
@@ -363,26 +366,6 @@ class TestGate(TestSend):
         self.assertTrue(r["ok"], r)
         self.assertEqual(w.checks, 2)                       # antes de cada handshake
         self.assertNotIn("aborted", r)
-
-
-class TestTlsctx(unittest.TestCase):
-    def test_one_context_no_pem_kept(self):
-        made = []
-        orig = tlsctx.context
-        tlsctx.context = lambda ca, v: made.append(ca) or object()
-        try:
-            tlsctx.drop()
-            a = tlsctx.get("gts", True)
-            self.assertIs(tlsctx.get("gts", True), a)
-            b = tlsctx.get("godaddy", True)
-            self.assertIsNot(a, b)
-            self.assertEqual(made, ["gts", "godaddy"])
-            self.assertIs(tlsctx.get("godaddy", True), b)
-            tlsctx.drop()
-            self.assertIsNone(tlsctx._ctx)
-        finally:
-            tlsctx.context = orig
-        self.assertFalse(hasattr(tlsctx, "_ca_cache"))
 
 
 if __name__ == "__main__":

@@ -19,7 +19,8 @@
 #     config.SYNC_LIVE_RESP_B y la analiza sync/httpresp.py sin crear cadenas
 #     (estado y Location en búferes fijos; 0.7.5); se reserva DESPUÉS del primer
 #     handshake (no ocupa Python durante él); el cuerpo sale por el mismo búfer;
-#   - un solo contexto TLS por envío (tlsctx.get), sin PEM retenido;
+#   - un solo contexto TLS por envío (tlsctx.get), sin PEM retenido; con
+#     Google y Telegram en el mismo envío, uno con las dos CA (0.7.7);
 #   - quiet (web 503, BLE en pausa) durante TODO el envío (0.7.5): desde la
 #     primera conexión hasta el final de la última respuesta;
 #   - gate (envío en vivo, 0.7.4): justo antes de cada handshake se mide ESP-IDF
@@ -113,8 +114,10 @@ def _tg_token():
 async def _tg(c, verify, res):
     """Camino de Telegram (alertas; 0.7.6), sin mandar mensajes: otra CA
     (config.SYNC_TG_CA), así que el contexto de Apps Script se libera antes.
-    Con TELEGRAM_BOT_TOKEN: GET /bot…/getMe (valida el token); sin él: HEAD /."""
-    _ctx(c, config.SYNC_TG_CA, verify)
+    Con TELEGRAM_BOT_TOKEN: GET /bot…/getMe (valida el token); sin él: HEAD /.
+    Si ya hay contexto (route "all": gts + godaddy, 0.7.7) se usa ese."""
+    if c.ctx is None:
+        _ctx(c, config.SYNC_TG_CA, verify)
     host, tok = config.SYNC_TG_HOST, _tg_token()
     st, resp, sent, ms = await hop(c, host, "GET" if tok else "HEAD",
                                    "/bot%s/getMe" % tok if tok else "/")
@@ -164,13 +167,18 @@ async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
         if dry:
             res["mode"] = "test" if route == "apps" else route
             if route == "head":          # sin Apps Script: solo prueba TLS
-                # agrupados por CA: un contexto por CA, el anterior se libera antes
-                for host, ca in sorted(config.SYNC_TEST_HOSTS, key=lambda h: h[1]):
-                    _ctx(c, ca, verify)
+                # UN contexto con todas las CA (0.7.7): sin crear otro a mitad
+                cas = []
+                for _h, ca in config.SYNC_TEST_HOSTS:
+                    if ca not in cas:
+                        cas.append(ca)
+                _ctx(c, tuple(cas), verify)
+                for host, _ca in config.SYNC_TEST_HOSTS:
                     st, _r, sent, ms = await hop(c, host, "HEAD", "/")
                     _hop_res(c, res, host, st, sent, ms)
             if route in ("apps", "all"):
-                _ctx(c, CA, verify)      # uno para el POST y su redirección
+                # uno para el POST y su redirección; con "all", también Telegram
+                _ctx(c, CA if route == "apps" else (CA, config.SYNC_TG_CA), verify)
                 await _test(c, url, tok, res)
             if route in ("tg", "all"):
                 await _tg(c, verify, res)

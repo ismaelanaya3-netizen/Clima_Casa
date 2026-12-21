@@ -147,21 +147,62 @@ class TestTlstestSummary(unittest.TestCase):
                 "growths": 0}
 
     def test_note_and_pass(self):
+        # criterio 0.7.7: OK + gate = N, 0 fallos reales, margen vivo ≥ 5 KB; crecer
+        # ya no decide solo (antes del handshake lo ataja el gate)
         f = {"step": "wrap", "host": "api.telegram.org", "hop": 3}
-        for gate in (False, True):
-            st = self.st(gate)
-            for r in ({"ok": True}, {"ok": True, "retries": [["a", "wrap", 12, 9000]]},
-                      {"ok": False, "aborted": "idf_pre_hs"}):
-                tlstest._note(st, r)
-                st["ok"] += 1 if r["ok"] else 0
-            st["done"] = 3
-            self.assertEqual((st["gated"], st["retries"], st["retried"]), (1, 1, 1))
-            self.assertEqual(tlstest._pass(st, 3), gate)     # sin gate, abortar = no pasa
-            tlstest._note(st, {"ok": False, "error": "OSError(12)", "fail": f})
-            self.assertEqual(st["fail_at"], {"wrap@api.telegram.org": 1})
-            self.assertIs(st["last_fail"], f)
-            st["done"] = 4
-            self.assertFalse(tlstest._pass(st, 4))           # un fallo real: no pasa
+        st = self.st(True)
+        for r in ({"ok": True}, {"ok": True, "retries": [["a", "wrap", 12, 9000]]},
+                  {"ok": False, "aborted": "el montón de Python creció (1)"}):
+            tlstest._note(st, r)
+            st["ok"] += 1 if r["ok"] else 0
+        st["done"], st["gc_grew"] = 3, 1
+        self.assertEqual((st["gated"], st["retries"], st["retried"]), (1, 1, 1))
+        self.assertTrue(tlstest._pass(st, 3))
+        st["gc_headroom_min"] = tlstest.TLS_HEADROOM_MIN - 1
+        self.assertFalse(tlstest._pass(st, 3))
+        st["gc_headroom_min"] = 5120
+        self.assertEqual(tlstest.TLS_HEADROOM_MIN, 5120)
+        tlstest._note(st, {"ok": False, "error": "OSError(12)", "fail": f})
+        self.assertEqual(st["fail_at"], {"wrap@api.telegram.org": 1})
+        self.assertIs(st["last_fail"], f)
+        st["done"] = 4
+        self.assertFalse(tlstest._pass(st, 4))               # un fallo real: no pasa
+        st = self.st(False)
+        st["done"] = st["ok"] = 2
+        self.assertTrue(tlstest._pass(st, 2))                # sin gate: N/N
+        st["done"] = 1
+        self.assertFalse(tlstest._pass(st, 2))               # cortada a mitad: no pasa
+
+    def test_config_errors_stop_early(self):
+        for err, cfg in (("ValueError('apps: token')", "apps: token"),
+                         ("ValueError('HTTP 404')", "HTTP 404"),
+                         ("OSError('dns: OSError(-202) tras 3 intentos')", "dns: OSError(-202) tras 3 intentos"),
+                         ("ValueError('telegram: HTTP 401')", "telegram: HTTP 401"),
+                         ("OSError(12)", None), ("mem: OSError(12)", None),
+                         ("ValueError('HTTP 502')", None), ("timeout 45 s", None), (None, None)):
+            self.assertEqual(tlstest._cfg_err(err), cfg, err)
+
+    def test_preflight(self):
+        from sync import post
+        saved = (post._url, post._tg_token, tlstest.wifi.connected)
+        try:
+            tlstest.wifi.connected = lambda: True
+            post._tg_token = lambda: None
+            post._url = lambda: (None, None)
+            route, why, note = tlstest._preflight("apps")
+            self.assertIn("APPS_SCRIPT_URL", why)            # aborta antes de empezar
+            route, why, note = tlstest._preflight(None)
+            self.assertEqual((route, why), ("head", None))
+            self.assertIn("falta APPS_SCRIPT_URL", note)
+            post._url = lambda: ("https://script.google.com/macros/s/A/exec", "t")
+            self.assertEqual(tlstest._preflight(None)[:2], ("apps", None))
+            route, why, note = tlstest._preflight("all")
+            self.assertIsNone(why)
+            self.assertIn("TELEGRAM_BOT_TOKEN", note)
+            tlstest.wifi.connected = lambda: False
+            self.assertEqual(tlstest._preflight("tg")[1], "sin WiFi")
+        finally:
+            post._url, post._tg_token, tlstest.wifi.connected = saved
 
 
 class TestMemwatch(unittest.TestCase):

@@ -10,6 +10,11 @@
 #   - get() deja UN solo contexto vivo (pedir otra CA libera el anterior) y se
 #     reutiliza entre hosts de la misma CA (script.google.com y su redirección);
 #   - drop() lo libera al terminar el envío.
+#   - varias CA en UN contexto (0.7.7): ca_name puede ser una tupla, p. ej.
+#     ("gts", "godaddy") para un envío a Google y a Telegram: load_verify_locations
+#     AGREGA a la cadena (mbedtls_x509_crt_parse), así que se cargan de a un PEM
+#     (el pico de Python no sube) y no hace falta crear otro contexto a mitad del
+#     envío (ahí crecía el montón en tlstest 0.7.6).
 import gc
 
 _ctx = None
@@ -32,10 +37,11 @@ def context(ca_name, verify):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     if verify:
         ctx.verify_mode = ssl.CERT_REQUIRED
-        pem = ca(ca_name)
-        ctx.load_verify_locations(cadata=pem)   # mbedTLS la copia a ESP-IDF
-        pem = None
-        gc.collect()
+        for name in (ca_name if isinstance(ca_name, tuple) else (ca_name,)):
+            pem = ca(name)
+            ctx.load_verify_locations(cadata=pem)   # mbedTLS la copia a ESP-IDF
+            pem = None
+            gc.collect()
     else:
         ctx.verify_mode = ssl.CERT_NONE
     return ctx

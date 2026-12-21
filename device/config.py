@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.7.6-mpy"
+FW_VERSION = "0.7.7-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -144,9 +144,10 @@ HTTP_MAX_CONN = 1         # respuestas a la vez; otra petición recibe 503 (memo
 HTTP_MAX_OPEN = 2         # sockets abiertos (incl. preconexiones del navegador); más → se cierran
 HTTP_TIMEOUT_S = 3        # para recibir la petición completa
 # Durante un envío en vivo (hold, 0.7.6): sockets web abiertos como mucho (más →
-# se cierran sin respuesta) y plazo corto para leer la petición antes del 503.
+# se cierran sin respuesta) y plazo para leer la petición antes del 503 (0.7.7:
+# 3 s; con 1 s el handshake, que bloquea el bucle ~1 s, lo hacía vencer).
 WEB_SYNC_MAX_OPEN = 2
-WEB_SYNC_READ_S = 1
+WEB_SYNC_READ_S = 3
 # TIME_WAIT de lwIP = 2 × CONFIG_LWIP_TCP_MSL (sdkconfig.board: 5000 desde 0.7.6;
 # antes 60000 → 120 s). Solo para estimar PCB en TIME_WAIT (web.server.tw()).
 LWIP_TIME_WAIT_MS = 10000
@@ -233,7 +234,8 @@ SYNC_DRY_RUN = True         # True: sin datos (prueba TLS / POST de prueba a App
 # hasta 0.7.2. "live": sin reiniciar (sync/live.py): POST por partes, respuesta en
 # un búfer fijo, un SSLContext para Apps Script y su redirección, quiet durante
 # cada handshake; tras SYNC_LIVE_FAILS_MAX fallos seguidos, respaldo por reinicio.
-# Pasar a "live" solo si tools/deploy.py tlstest PASA (20/20, margen vivo ≥ 6 KB, sin crecer).
+# Pasar a "live" solo si tools/deploy.py tlstest --path apps --gate PASA (0.7.7:
+# OK + gate = 20, 0 fallos reales, margen vivo ≥ 5 KB).
 SYNC_MODE = "reboot"
 SYNC_LIVE_TIMEOUT_S = 45    # tope de un envío en vivo (POST + redirección)
 SYNC_LIVE_FAILS_MAX = 2     # fallos seguidos antes del respaldo por reinicio

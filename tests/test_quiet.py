@@ -76,6 +76,35 @@ class TestQuiet(unittest.TestCase):
             server.active = a0
         self.assertEqual(server.dropped - d0, 1)
 
+    def test_hold_read_timeout_counted(self):
+        # 0.7.7: durante el envío, una petición que no se lee a tiempo se cierra sin
+        # respuesta; ahora cuenta en hold_lost (antes no lo veía ningún contador)
+        from test_web import FakeWriter
+
+        class Slow:
+            async def readline(self):
+                await asyncio.sleep(5)
+        saved = config.WEB_SYNC_READ_S
+        self.assertEqual(saved, 3)                          # 1 s vencía con el handshake
+        config.WEB_SYNC_READ_S = 0.05
+        server.hold = True
+        n0 = server.hold_lost
+        try:
+            w = FakeWriter()
+            asyncio.run(server._handle(Slow(), w))
+        finally:
+            config.WEB_SYNC_READ_S = saved
+        self.assertEqual(w.out, b"")
+        self.assertEqual(server.hold_lost - n0, 1)
+        self.assertEqual(server.stats()["hold_lost"], server.hold_lost)
+        server.hold = False                                 # fuera del envío: no cuenta
+        config.HTTP_TIMEOUT_S, t = 0.05, config.HTTP_TIMEOUT_S
+        try:
+            asyncio.run(server._handle(Slow(), FakeWriter()))
+        finally:
+            config.HTTP_TIMEOUT_S = t
+        self.assertEqual(server.hold_lost - n0, 1)
+
     def test_time_wait_estimate(self):
         saved = (server._closes[:], server._nclose, server._now)
         try:

@@ -8,7 +8,7 @@
 --good:#0aac23;--warn:#fbb315;--serious:#f18a59;--bad:#dc3c3d;--accent:#257de0}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111;--card:#191919;--ink:#efefef;--mute:#9c9c9c;--grid:#303030;--axis:#474747;--ring:rgba(255,255,255,.1);--accent:#338ced}}
 *{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font:15px/1.35 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-header{padding:14px 16px 4px}h1{font-size:20px;margin:0}#st{color:var(--mute);font-size:13px}#st.sync::after{content:' · sincronizando…';opacity:.8}
+header{padding:14px 16px 4px}h1{font-size:20px;margin:0}#st{color:var(--mute);font-size:13px}#st.sync::after{content:' · sincronizando…';opacity:.8}#st.retry::after{content:' · reconectando…';opacity:.8}
 h2{font-size:15px;margin:14px 0 8px}.wrap{padding:0 16px 12px}
 .box{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 0 0 1px var(--ring)}
 #vent{display:flex;gap:10px;align-items:center;margin:10px 16px 0}#vent b{font-size:17px}
@@ -100,14 +100,20 @@ $('tok').value=localStorage.ccTok||'';
 // 503 con X-Clima-Sync: 1 = la tarjeta está enviando datos (~7–10 s): NADA se
 // pide hasta que pase Retry-After (sin reintentos seguidos), se conservan los
 // últimos valores y el estado dice «sincronizando…»; r.sync marca la respuesta.
-let QUEUE=Promise.resolve(),SYNC_UNTIL=0;
+// Conexión cortada sin respuesta (0.7.7: p. ej. durante un envío): se reintenta
+// cada 3 s hasta NET_TRIES veces (~20 s) con un «reconectando…» discreto; solo
+// después el que llamó muestra «Sin conexión».
+let QUEUE=Promise.resolve(),SYNC_UNTIL=0;const NET_TRIES=6;
 const sleep=ms=>new Promise(ok=>setTimeout(ok,ms));
 function syncing(on){$('st').classList.toggle('sync',on)}
+function retrying(on){$('st').classList.toggle('retry',on)}
 function api(url,opt){
-  const run=async()=>{for(let i=0;;i++){
+  const run=async()=>{let net=0;for(let i=0;;i++){
     let r;const w=SYNC_UNTIL-Date.now();if(w>0)await sleep(w);
     try{r=await fetch(url,Object.assign({cache:'no-store'},opt))}
-    catch(e){if(i>=2)throw e;await sleep(2000);continue}   // respuesta cortada
+    catch(e){if(++net>NET_TRIES){retrying(false);throw e}   // respuesta cortada
+      retrying(true);await sleep(3000);i--;continue}
+    retrying(false);
     const ra=Number(r.headers.get('Retry-After'))||1;
     if(r.status===503&&r.headers.get('X-Clima-Sync')==='1'){
       syncing(true);SYNC_UNTIL=Date.now()+ra*1000;

@@ -8,6 +8,7 @@
               cada 20 s), para medir el peor caso real; abrir además el
               dashboard en el navegador también vale.
 """
+import http.client
 import json
 import sys
 import threading
@@ -91,7 +92,7 @@ class Load(threading.Thread):
         self.latest_s = latest_s
         self.history_s = history_s
         self.stop = False
-        self.n = {"latest": 0, "history": 0, "busy": 0, "error": 0, "bytes": 0}
+        self.n = {"latest": 0, "history": 0, "busy": 0, "cut": 0, "error": 0, "bytes": 0}
         self.worst_ms = 0
 
     def _get(self, path, kind):
@@ -102,6 +103,10 @@ class Load(threading.Thread):
             self.n[kind] += 1
         except urllib.error.HTTPError as e:
             self.n["busy" if e.code == 503 else "error"] += 1
+        except (ConnectionError, http.client.RemoteDisconnected):
+            self.n["cut"] += 1           # la tarjeta cerró sin responder
+        except urllib.error.URLError as e:
+            self.n["cut" if isinstance(e.reason, ConnectionError) else "error"] += 1
         except Exception:  # noqa: BLE001 — timeout, conexión rechazada…
             self.n["error"] += 1
         self.worst_ms = max(self.worst_ms, int((time.time() - t) * 1000))
@@ -126,10 +131,10 @@ class Load(threading.Thread):
 
     def summary(self):
         n = self.n
-        return ("carga del PC: %d latest + %d historial OK, %d ocupado (503), %d error,"
-                " %.0f KB, respuesta más lenta %d ms" % (n["latest"], n["history"], n["busy"],
-                                                          n["error"], n["bytes"] / 1024,
-                                                          self.worst_ms))
+        return ("carga del PC: %d latest + %d historial OK, %d ocupado (503), %d cortadas"
+                " sin respuesta, %d otro error, %.0f KB, respuesta más lenta %d ms" % (
+                    n["latest"], n["history"], n["busy"], n["cut"], n["error"],
+                    n["bytes"] / 1024, self.worst_ms))
 
 
 PATHS = {"apps": b"a", "tg": b"t", "all": b"b", "head": b"h"}
@@ -186,6 +191,12 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=Fal
               " /tlstest.json (si la tarjeta se reinició: deploy.py lasterror).")
         return False
     r = result
+    if r.get("abort"):                   # 0.7.7: validación previa o error repetido
+        print("\n✗ tlstest abortado: %s" % r["abort"])
+        if not r.get("done"):
+            return False
+    if r.get("note"):
+        print("  aviso: %s" % r["note"])
     print("\n=== tlstest %s%s: %d/%d OK, errores %s" % (
         r.get("mode") or "?", " (con gate)" if r.get("gate") else "", r["ok"], r["n"],
         r["errors"] or "ninguno"))
@@ -212,7 +223,7 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=Fal
                  r.get("gc_alloc_max"), r.get("gc_free_min")))
         if "idf_pre_hs_min" in r:        # 0.7.4: mismo camino que el envío en vivo
             print("    camino del envío en vivo (%s): %s handshakes, %s B enviados; ESP-IDF"
-                  " antes del handshake mín %s B; el montón creció %s veces"
+                  " antes del handshake mín %s B; crecimientos del montón %s (memwatch)"
                   % (r.get("mode"), r.get("hs"), r.get("bytes"), r["idf_pre_hs_min"],
                      r.get("gc_grew")))
         pg, pi = r.get("phase_gc_max") or [0, 0, 0], r.get("phase_idf_max") or [0, 0, 0]
@@ -220,9 +231,10 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=Fal
               " %d / %d / %d B, ESP-IDF %d / %d / %d B" % tuple(pg + pi))
     else:
         print("    montón Python libre mín %s B" % r.get("gc_free_min"))
-    print("    handshake prom %s ms, máx %d ms; web servidas %d, en 503 %s; crecimientos %s"
+    print("    handshake prom %s ms, máx %d ms; web servidas %d, en 503 %s, cerradas sin"
+          " respuesta durante el envío: %s por el límite de sockets + %s por plazo"
           % (r.get("ms_avg"), r["ms_max"], r["http_served"], r.get("http_held"),
-             r.get("growths")))
+             r.get("http_dropped", "?"), r.get("http_lost", "?")))
     print("    criterio (%s): %s" % (r["criterion"], "PASA ✓" if r["pass"] else "NO PASA ✗"))
     if "idf_ok" in r:
         print("    ESP-IDF (aparte, para calibrar el gate): %s" % ("ok" if r["idf_ok"] else
