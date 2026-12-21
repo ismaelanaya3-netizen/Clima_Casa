@@ -59,6 +59,10 @@ r("R1", "10k", V3, "EN", "C17414")
 c("C4", "1u", "EN", GND, note="RC de EN")
 r("R2", "10k", V3, "IO0", "C17414")
 r("R3", "10k", V3, "U0RXD", "C17414", "Pull-up RX0")
+add("U10", ("Power_Supervisor", "MCP120-xxxxTT"), "MCP120T-300I/TT",
+    "Package_TO_SOT_SMD:SOT-23", {"1": "EN", "2": V3, "3": GND}, PV,
+    "Supervisor de reset en EN: 2,93 V, drenaje abierto, activo en bajo, en paralelo con "
+    "Q1/SW1 (R1 y C4 se mantienen). Confirmar umbral y retardo (>= 100 ms) en la hoja de datos")
 add("SW1", ("Switch", "SW_Push"), "RESET", FP_SW, {"1": "EN", "2": GND})
 add("SW2", ("Switch", "SW_Push"), "BOOT", FP_SW, {"1": "IO0", "2": GND})
 r("R4", "1k", "LED_STAT", "LED_STAT_A", "C17513")
@@ -144,6 +148,8 @@ for n, (u, cs, drdy) in enumerate([("U6", "RTD1_CS", "DRDY1"), ("U7", "RTD2_CS",
     c("C%d" % (b + 3), "100n", p + "INP", p + "INN", lcsc="C49678")
     r("R%d" % (b + 1), "430R 0.1%", p + "BIAS", p + "REFM", note="Rref PT100 (4300R para PT1000)")
     r("R%d" % (b + 2), "10k", V3, cs, "C17414", "Pull-up CS")
+    r("R%d" % (b + 3), "10k", V3, drdy, "C17414",
+      "Pull-up DRDY: IO34/IO35 no tienen pull-up interno (sirve con salida push-pull u open-drain)")
     add("JP%d" % (b + 1), ("Jumper", "SolderJumper_3_Open"), "FORCE2 GND|F+", FP_SJ3,
         {"1": GND, "2": p + "F2", "3": p + "FP"}, PV, "Seleccion 2/4 vs 3 hilos (como el original)")
     add("JP%d" % (b + 2), ("Jumper", "SolderJumper_2_Open"), "2/3 hilos", FP_SJ2,
@@ -159,6 +165,8 @@ add("U8", ("Interface_UART", "SP3485EN"), "SP3485EN-L/TR",
     {"1": "RS485_RO", "2": "RS485_DE", "3": "RS485_DE", "4": "RS485_DI", "5": GND,
      "6": "RS485_A", "7": "RS485_B", "8": V3}, "C8963")
 c("C50", "100n", V3, GND, lcsc="C49678")
+r("R13", "10k", "RS485_DE", GND, "C17414",
+  "Pull-down DE/RE: SP3485 en recepcion durante reset y arranque (IO4 es strapping)")
 r("R50", "20k", V3, "RS485_A", note="Polarizacion fail-safe")
 r("R51", "20k", "RS485_B", GND, note="Polarizacion fail-safe")
 r("R52", "120R", "RS485_A", "RS485_T")

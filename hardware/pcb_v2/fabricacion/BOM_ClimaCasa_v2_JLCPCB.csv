@@ -3,7 +3,7 @@ ESP32-WROOM-32E-N16,U1,ESP32-WROOM-32D,por verificar,1
 100n,"C1,C5,C10,C31,C32,C33,C41,C42,C43,C50,C60,C61,C62,C63,C64",C_0805_2012Metric,C49678,15
 22u/10V,"C2,C11,C12,C15",C_1206_3216Metric,por verificar,4
 220u/10V,C3,CP_Elec_6.3x5.4,por verificar,1
-10k,"R1,R2,R3,R10,R11,R32,R42",R_0805_2012Metric,C17414,7
+10k,"R1,R2,R3,R10,R11,R13,R32,R33,R42,R43",R_0805_2012Metric,C17414,10
 1u,"C4,C6",C_0805_2012Metric,por verificar,2
 RESET,SW1,SW_SPST_TL3342,por verificar,1
 BOOT,SW2,SW_SPST_TL3342,por verificar,1
@@ -41,3 +41,4 @@ SP3485EN-L/TR,U8,SOIC-8_3.9x4.9mm_P1.27mm,C8963,1
 RS485 A B GND,J5,"TerminalBlock_Phoenix_PT-1,5-3-3.5-H_1x03_P3.50mm_Horizontal",por verificar,1
 MAX3232ESE+T,U9,SOIC-16_3.9x9.9mm_P1.27mm,por verificar,1
 RS232 TX RX GND,J6,"TerminalBlock_Phoenix_PT-1,5-3-3.5-H_1x03_P3.50mm_Horizontal",por verificar,1
+MCP120T-300I/TT,U10,SOT-23,por verificar,1

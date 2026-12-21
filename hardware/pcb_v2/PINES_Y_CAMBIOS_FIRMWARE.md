@@ -9,16 +9,16 @@
 | SPI MISO | IO19 | Antes estaba en GPIO12, un pin de strapping que podía cambiar el voltaje de la flash al arrancar |
 | RTD1 CS | IO25 | Antes estaba en GPIO2 (strapping). Tiene pull-up de 10 kΩ |
 | RTD2 CS | IO26 | Pull-up de 10 kΩ |
-| RTD1 DRDY | IO34 | Solo entrada |
-| RTD2 DRDY | IO35 | Solo entrada |
+| RTD1 DRDY | IO34 | Solo entrada, sin pull-up interno: R33 de 10 kΩ a 3V3. Tipo de salida del DRDY del MAX31865 pendiente de confirmar en la hoja de datos |
+| RTD2 DRDY | IO35 | Solo entrada: R43 de 10 kΩ a 3V3 |
 | RS485 RO, entrada UART | IO16 | Usar UART2 |
 | RS485 DI, salida UART | IO17 | UART2 |
-| RS485 DE/RE | IO4 | 1 = transmitir, 0 = recibir. Usar el modo RS485 de la UART o conmutarlo a mano |
+| RS485 DE/RE | IO4 | Pin de arranque (solo elige la variante del modo descarga): R13 de 10 kΩ a GND, así el SP3485 recibe durante el reset. 1 = transmitir, 0 = recibir. Usar el modo RS485 de la UART o conmutarlo a mano |
 | RS232 RX | IO27 | UART1 remapeada |
 | RS232 TX | IO33 | UART1. Antes estaba en GPIO9/10, que en los módulos con flash QIO no se pueden usar |
 | LED de estado | IO2 | Encendido en alto, con 1 kΩ en serie. Antes estaba en GPIO15. El LED con su resistencia mantiene GPIO2 en bajo, así el modo de descarga funciona |
 | BOOT | IO0 | Botón SW2 con pull-up de 10 kΩ, y Q2 para el auto-reset |
-| RESET | EN | Botón SW1, red RC de 10 kΩ y 1 µF, y Q1 para el auto-reset |
+| RESET | EN | Botón SW1, red RC de 10 kΩ y 1 µF, Q1 para el auto-reset y U10 (supervisor MCP120 de 2,93 V, drenaje abierto) |
 | UART0 TX / RX | IO1 / IO3 | Van al CP2102N para la consola REPL. RX0 tiene pull-up de 10 kΩ |
 | Libres | IO12, IO13, IO14, IO15, IO21, IO22, IO32, IO36, IO39 | IO21 e IO22 quedan libres para un I2C futuro. IO12 e IO15 son pines de strapping: usarlos solo como salidas que arranquen en bajo |
 
@@ -36,3 +36,4 @@
    - 3 hilos: bit 4 en 1.
    - Rref = 430 Ω. Tanto 2/3 hilos como el filtro de 50/60 Hz deben poder configurarse.
 9. El firmware congelado 0.7.x no cambia: mismo ESP32 y misma flash. Si se monta un WROOM-32E-N16, la flash es de 16 MB. El build de MicroPython vale igual, pero se puede ampliar la partición VFS.
+10. Pines de arranque esperados en la v2: `strap=0x13` en la línea `boot` y en `/api/status → reset.strap_hex` (firmware ≥ 0.7.9). En la v1 es `0x1b` (GPIO2 y GPIO5 en alto por los CS). Si en la v2 aparece otro valor, algún pin de arranque quedó a medio nivel.

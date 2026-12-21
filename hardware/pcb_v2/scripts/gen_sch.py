@@ -70,12 +70,12 @@ def pins_of(s):
 
 # --- Agrupar por seccion para ordenar el dibujo ---
 sections = [
-    ("ESP32", lambda p: p["ref"] in ("U1", "C1", "C2", "C3", "R1", "C4", "R2", "R3", "SW1", "SW2", "R4", "D1")),
+    ("ESP32", lambda p: p["ref"] in ("U1", "C1", "C2", "C3", "R1", "C4", "U10", "R2", "R3", "SW1", "SW2", "R4", "D1")),
     ("USB / CP2102N / auto-reset", lambda p: p["ref"] in ("J1", "R5", "R6", "U2", "U3", "R7", "R8", "R9", "C5", "C6", "Q1", "Q2", "R10", "R11")),
     ("Alimentacion", lambda p: p["ref"] in ("J2", "F1", "D2", "D3", "C7", "C8", "C9", "U4", "C10", "L1", "C11", "C12", "D4", "D5", "C13", "C14", "U5", "C15", "R12", "D6")),
-    ("RTD 1", lambda p: p["ref"] in ("U6", "FB1", "C31", "C32", "C33", "R31", "R32", "JP31", "JP32", "JP33", "J3")),
-    ("RTD 2", lambda p: p["ref"] in ("U7", "FB2", "C41", "C42", "C43", "R41", "R42", "JP41", "JP42", "JP43", "J4")),
-    ("RS485", lambda p: p["ref"] in ("U8", "C50", "R50", "R51", "R52", "JP50", "J5")),
+    ("RTD 1", lambda p: p["ref"] in ("U6", "FB1", "C31", "C32", "C33", "R31", "R32", "R33", "JP31", "JP32", "JP33", "J3")),
+    ("RTD 2", lambda p: p["ref"] in ("U7", "FB2", "C41", "C42", "C43", "R41", "R42", "R43", "JP41", "JP42", "JP43", "J4")),
+    ("RS485", lambda p: p["ref"] in ("U8", "C50", "R13", "R50", "R51", "R52", "JP50", "J5")),
     ("RS232", lambda p: p["ref"] in ("U9", "C60", "C61", "C62", "C63", "C64", "J6")),
     ("Pruebas y mecanica", lambda p: p["ref"].startswith(("TP", "H"))),
 ]
