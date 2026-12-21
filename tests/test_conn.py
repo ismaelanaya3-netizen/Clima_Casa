@@ -110,6 +110,67 @@ class TestConnSteps(TestSend):
         self.assertFalse(conn.is_alloc(ValueError(12)))
 
 
+class TestCaLoad(TestSend):
+    """0.7.8: la CA se carga con quiet y un fallo se reintenta una vez (paso ca)."""
+
+    def flaky_ctx(self, fails):
+        good = self.fake_ctx
+        n = [0]
+
+        def ctx(ca, verify):
+            n[0] += 1
+            if n[0] <= fails:
+                raise tlsctx.CAError({"file": "/certs/gts.pem", "cert": 2, "certs": 2,
+                                      "err": "ValueError('invalid cert',)", "idf": 50000,
+                                      "big": 40000, "first": n[0] == 1})
+            return good(ca, verify)
+        tlsctx.context = ctx
+        return n
+
+    def test_ca_failure_retried_once(self):
+        self.reply = {"ok": True, "test": True}
+        n = self.flaky_ctx(1)
+        r = asyncio.run(post.send(self.store, True))
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(n[0], 2)
+        self.assertEqual(r["retries"], [["gts.pem#2", "ca", "ValueError('invalid cert",
+                                         40000]])
+        self.assertEqual(r["ca_fail"]["file"], "/certs/gts.pem")   # el diagnóstico queda
+        self.assertNotIn("fail", r)
+
+    def test_ca_failure_twice_names_step_and_file(self):
+        self.flaky_ctx(2)
+        r = asyncio.run(post.send(self.store, True))
+        self.assertFalse(r["ok"])
+        self.assertEqual((r["step"], r["fail"]["host"]), ("ca", "/certs/gts.pem"))
+        self.assertEqual(r["fail"]["ca"]["cert"], 2)
+        self.assertEqual(self.log, [])                       # no llegó a conectar
+
+    def test_quiet_before_context(self):
+        self.reply = {"ok": True, "test": True}
+        ev = []
+        good = self.fake_ctx
+        tlsctx.context = lambda ca, v: ev.append("ctx") or good(ca, v)
+
+        class Q:
+            async def begin(self):
+                ev.append("begin")
+
+            def end(self):
+                ev.append("end")
+        r = asyncio.run(post.send(self.store, True, quiet=Q()))
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(ev, ["begin", "ctx", "end"])
+
+    def test_route_ca_loads_all_without_network(self):
+        r = asyncio.run(post.send(self.store, True, route="ca"))
+        self.assertTrue(r["ok"], r)
+        self.assertEqual((r["mode"], self.cas), ("ca", [("gts", "godaddy")]))
+        self.assertEqual(self.log, [])
+        self.assertIn("solo en prueba", asyncio.run(post.send(self.store, False,
+                                                              route="ca"))["error"])
+
+
 class TestRoutes(TestSend):
     """0.7.6: tlstest prueba Apps Script, Telegram o los dos por separado."""
 

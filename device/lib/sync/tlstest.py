@@ -143,6 +143,8 @@ def _preflight(route):
     if route in ("tg", "all") and post._tg_token() is None:
         note = ("sin TELEGRAM_BOT_TOKEN válido en secrets.py: Telegram con HEAD /"
                 " (prueba TLS, no valida el token)")
+    if route == "ca":
+        return route, None, note         # sin red ni hora: solo carga las CA (0.7.8)
     if config.SYNC_TLS_VERIFY and not timeutil.now_unix():
         return route, "sin hora válida (NTP): no se puede verificar certificados", note
     if not wifi.connected():
@@ -164,6 +166,12 @@ def _note(st, r):
     st["retries"] += len(rt)
     if rt and r.get("ok"):
         st["retried"] += 1               # salió gracias al reintento
+    ca = r.get("ca_fail")
+    if ca:                               # 0.7.8: carga de la CA (salió o no al reintentar)
+        st["ca_fails"] += 1
+        st["ca_fail"] = ca
+        if st["ca_first"] is None:
+            st["ca_first"] = st["done"]
     f = r.get("fail")
     if f:
         k = "%s@%s" % (f["step"], f["host"])
@@ -191,7 +199,7 @@ async def run(n=N, route=None, gate=False):
     state = {"running": True, "n": n, "done": 0, "ok": 0, "errors": {},
              "verify": config.SYNC_TLS_VERIFY, "path": "live", "mode": None,
              "route": route, "gate": gate, "gated": 0, "retries": 0, "retried": 0,
-             "fail_at": {}, "last_fail": None, "idf_pre_hs_big_min": None,
+             "fail_at": {}, "last_fail": None, "ca_fails": 0, "ca_fail": None, "ca_first": None, "idf_pre_hs_big_min": None,
              "gate_big": config.SYNC_LIVE_PRE_HS_BIG_MIN,
              "idf_free_before": f0, "idf_largest_before": b0, "gc_free_before": gc.mem_free(),
              "gc_cap": cap0, "gc_live_before": gc.mem_alloc(),
@@ -265,6 +273,10 @@ async def run(n=N, route=None, gate=False):
                       r["gc_headroom_min"], r["gc_alloc_max"], r.get("gc_grew"),
                       r["gc_free_min"], pg[0], pg[1], pg[2], pi[0], pi[1], pi[2],
                       st["http_served"]))
+            ca = r.get("ca_fail")
+            if ca:
+                print("[tlstest]   %s %s" % ("CA (salió al reintentar):" if r.get("ok") else
+                                             "CA:", live.ca_line(ca)))
             if f:
                 print("[tlstest]   falló en %s de %s (salto %d): %s | ESP-IDF %d B, bloque %d B"
                       " (antes del handshake %s B) | web abiertos %s, en TIME_WAIT ~%s" % (

@@ -122,7 +122,7 @@ def accept(what, now_ms):
 
 def tls_opts(a):
     """Letras tras TOKEN_TLS → (camino o None, gate)."""
-    routes = {97: "apps", 116: "tg", 98: "all", 104: "head"}
+    routes = {97: "apps", 116: "tg", 98: "all", 104: "head", 99: "ca"}
     r = [routes[c] for c in a if c in routes]
     return (r[0] if r else None), 103 in a
 

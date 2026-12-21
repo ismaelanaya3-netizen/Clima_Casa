@@ -82,7 +82,7 @@ class TestMatcher(unittest.TestCase):
         import devtests
         # 0.7.6: deploy.py tlstest --path/--gate → letras tras la orden
         for path, gate in ((None, False), ("apps", False), ("tg", True), ("all", True),
-                           ("head", False), (None, True)):
+                           ("head", False), ("ca", False), (None, True)):
             m = console.Matcher()
             self.assertEqual(feed(m, b"zz\r" + devtests.order(path, gate) + b"\r"), ["tls"])
             self.assertEqual(console.tls_opts(m.tls_args), (path, gate))

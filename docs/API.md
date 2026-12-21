@@ -290,7 +290,12 @@ durante un envío) y `tw` (PCB web estimados en TIME_WAIT). Desde 0.7.7: `web.ho
 (peticiones no leídas a tiempo durante un envío, cerradas sin respuesta) y, en
 `tlstest`, `abort` (motivo si no empezó o se cortó), `note` (aviso de la
 validación previa), `http_dropped` y `http_lost`; `pass` = OK + gated = N y margen
-vivo ≥ 5 120 B. Con
+vivo ≥ 5 120 B. Desde 0.7.8: el paso `ca` (carga de la CA; `fail.host` = el
+archivo, `fail.ca` = el diagnóstico), `sync.live.ca_fail` (`file`, `cert`, `certs`,
+`cert_len`, `size`, `stat`, `begin`, `pem_ok`, `err`, `up_s`, `ctx_n`, `first`,
+`hs_n`, `idf`, `big`, `gc_free`; aparece aunque el reintento salga), `retries` con
+`["gts.pem#2", "ca", error, bloque]` y, en `tlstest`, `ca_fails`, `ca_first` (intento
+del primer fallo) y `ca_fail`; `route` acepta `ca`. Con
 `SYNC_DRY_RUN = False`, un paso del modo envío por reinicio es `apps_script` con
 `post` = el mismo resultado.
 

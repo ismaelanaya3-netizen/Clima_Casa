@@ -129,6 +129,8 @@ def feed():
 stages = []         # [(etapa, gc_free, idf_free, idf_largest, heap_est)] al arrancar
 marks = []          # fotos a los config.MEM_MARKS_S segundos
 growths = 0         # veces que el montón de Python creció
+tls_ctx = 0         # contextos TLS creados desde el arranque (sync/tlsctx, 0.7.8)
+tls_hs = 0          # handshakes TLS completos desde el arranque (sync/conn, 0.7.8)
 min_gc_free = None
 _last_heap = None
 _next_mark = 0

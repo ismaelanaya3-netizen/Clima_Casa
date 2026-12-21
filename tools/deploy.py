@@ -32,7 +32,7 @@ Uso (desde la raíz del repo):
                                       (en modo seguro; al final arranca la app)
   python tools/deploy.py sync         un envío ahora (SYNC_MODE: en vivo o reinicio)
                                       y abre el monitor serial para ver el resultado
-  python tools/deploy.py tlstest [--load http://192.168.1.6] [--path apps|tg|all|head] [--gate]
+  python tools/deploy.py tlstest [--load http://192.168.1.6] [--path apps|tg|all|head|ca] [--gate]
                                       prueba de TLS en vivo SIN reiniciar (20 HTTPS
                                       con WiFi+BLE+web); --load simula el dashboard
                                       (ver tools/devtests.py)
@@ -324,9 +324,10 @@ def main():
     ap.add_argument("--bin", default=firmware.BIN, help="firmware: imagen para 0x1000")
     ap.add_argument("--load", metavar="URL", help="tlstest: carga tipo dashboard contra"
                     " http://<ip> de la tarjeta durante la prueba")
-    ap.add_argument("--path", choices=("apps", "tg", "all", "head"),
+    ap.add_argument("--path", choices=("apps", "tg", "all", "head", "ca"),
                     help="tlstest: camino (apps = Apps Script, 2 saltos; tg = Telegram;"
-                    " all = los dos, 3 saltos; head = HEAD a los hosts de prueba)")
+                    " all = los dos, 3 saltos; head = HEAD a los hosts de prueba;"
+                    " ca = solo cargar las CA, sin red)")
     ap.add_argument("--gate", action="store_true", help="tlstest: con el gate del envío en"
                     " vivo (cuenta cuántos envíos irían al modo por reinicio)")
     a = ap.parse_args()

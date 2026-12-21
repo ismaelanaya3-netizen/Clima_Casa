@@ -32,6 +32,8 @@
 # valida sin escribir. Sin APPS_SCRIPT_URL en secrets.py, HEAD / a los hosts de
 # config.SYNC_TEST_HOSTS (solo prueba TLS). tlstest elige además el camino
 # (route, 0.7.6): Apps Script (2 saltos), Telegram (1, otra CA) o los dos (3).
+import asyncio
+import gc
 import json
 import time
 
@@ -94,11 +96,32 @@ async def _apps(c, url, length, write, res):
     return json.loads(resp.data())
 
 
-def _ctx(c, ca, verify):
-    """Contexto de la CA (fase 0 medida). tlsctx.get lo crea una sola vez."""
+async def _ctx(c, ca, verify):
+    """Contexto de la CA (fase 0 medida). tlsctx.get lo crea una sola vez.
+    0.7.8: quiet ANTES (la CA se analiza con la web en 503 y BLE en pausa) y, si
+    la carga falla (tlsctx.CAError: «invalid cert» puede ser memoria o algo de la
+    primera vez), un reintento tras gc.collect() y SYNC_LIVE_RETRY_MS. El
+    diagnóstico queda en c.ca_fail aunque el reintento salga."""
     if c.watch is not None:
         c.watch.phase(0)                 # contexto + CA
-    c.ctx = tlsctx.get(ca, verify)
+    await c.hold()
+    for k in (0, 1):
+        c.step = "ca"
+        try:
+            c.ctx = tlsctx.get(ca, verify)
+            c.step = None
+            c.fail = None                # el reintento salió: no es un fallo
+            return
+        except tlsctx.CAError as e:
+            c.ca_fail = e.info
+            c.failed_ca(e.info)
+            if k:
+                raise
+            c.retries.append(["%s#%d" % (e.info["file"][7:16], e.info["cert"]), "ca",
+                              e.info["err"][:24], e.info["big"]])
+            gc.collect()
+            await asyncio.sleep_ms(config.SYNC_LIVE_RETRY_MS)
+            gc.collect()
 
 
 def _tg_token():
@@ -117,7 +140,7 @@ async def _tg(c, verify, res):
     Con TELEGRAM_BOT_TOKEN: GET /bot…/getMe (valida el token); sin él: HEAD /.
     Si ya hay contexto (route "all": gts + godaddy, 0.7.7) se usa ese."""
     if c.ctx is None:
-        _ctx(c, config.SYNC_TG_CA, verify)
+        await _ctx(c, config.SYNC_TG_CA, verify)
     host, tok = config.SYNC_TG_HOST, _tg_token()
     st, resp, sent, ms = await hop(c, host, "GET" if tok else "HEAD",
                                    "/bot%s/getMe" % tok if tok else "/")
@@ -138,7 +161,17 @@ async def _test(c, url, tok, res):
         raise ValueError("apps: %s" % str(j.get("error"))[:40])
 
 
-ROUTES = ("apps", "tg", "all", "head")
+def cas(tg=True):
+    """Las CA de SYNC_TEST_HOSTS (y la de Telegram), sin repetir y en orden."""
+    out = []
+    extra = ((None, config.SYNC_TG_CA),) if tg else ()
+    for _h, ca in config.SYNC_TEST_HOSTS + extra:
+        if ca not in out:
+            out.append(ca)
+    return tuple(out)
+
+
+ROUTES = ("apps", "tg", "all", "head", "ca")
 
 
 async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
@@ -153,6 +186,11 @@ async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
     verify = config.SYNC_TLS_VERIFY
     c = Conn(quiet, watch, gate)
     try:
+        if route == "ca" and dry:        # solo cargar las CA, sin red (0.7.8)
+            res["mode"] = "ca"
+            await _ctx(c, cas(), True)
+            res["ok"] = True
+            return res
         if verify and not timeutil.now_unix():
             raise ValueError("sin hora válida")  # no se valida un certificado sin hora
         if route is not None and (not dry or route not in ROUTES):
@@ -168,23 +206,19 @@ async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
             res["mode"] = "test" if route == "apps" else route
             if route == "head":          # sin Apps Script: solo prueba TLS
                 # UN contexto con todas las CA (0.7.7): sin crear otro a mitad
-                cas = []
-                for _h, ca in config.SYNC_TEST_HOSTS:
-                    if ca not in cas:
-                        cas.append(ca)
-                _ctx(c, tuple(cas), verify)
+                await _ctx(c, cas(False), verify)
                 for host, _ca in config.SYNC_TEST_HOSTS:
                     st, _r, sent, ms = await hop(c, host, "HEAD", "/")
                     _hop_res(c, res, host, st, sent, ms)
             if route in ("apps", "all"):
                 # uno para el POST y su redirección; con "all", también Telegram
-                _ctx(c, CA if route == "apps" else (CA, config.SYNC_TG_CA), verify)
+                await _ctx(c, CA if route == "apps" else (CA, config.SYNC_TG_CA), verify)
                 await _test(c, url, tok, res)
             if route in ("tg", "all"):
                 await _tg(c, verify, res)
             res["ok"] = True
             return res
-        _ctx(c, CA, verify)              # uno para el POST y su redirección
+        await _ctx(c, CA, verify)        # uno para el POST y su redirección
         res["mode"] = "data"
         from sync.payload import cols, head, row, scan
 
@@ -237,5 +271,7 @@ async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
         c.ctx = None
         if c.retries:
             res["retries"] = c.retries   # reintentos por memoria (salieron o no)
+        if c.ca_fail is not None:
+            res["ca_fail"] = c.ca_fail   # diagnóstico de la carga de la CA (0.7.8)
         res["ms"] = time.ticks_diff(time.ticks_ms(), t)
     return res

@@ -123,6 +123,7 @@ class Conn:
         self.nhop = 0          # saltos empezados
         self.big = None        # bloque mayor de ESP-IDF antes del último handshake
         self.fail = None
+        self.ca_fail = None    # diagnóstico de la carga de la CA (0.7.8)
         self.retries = []
 
     async def hold(self):
@@ -173,6 +174,14 @@ class Conn:
         self.fail = {"host": host[:24], "step": self.step, "hop": self.nhop, "idf": f,
                      "big": b, "big_pre": self.big, "web_open": web, "web_tw": tw,
                      "err": repr(e)[:48]}
+        return self.fail
+
+    def failed_ca(self, info):
+        """Fallo al cargar la CA (paso "ca", 0.7.8): info de tlsctx.CAError."""
+        web, tw = net()
+        self.fail = {"host": info["file"], "step": "ca", "hop": self.nhop, "idf": info["idf"],
+                     "big": info["big"], "big_pre": None, "web_open": web, "web_tw": tw,
+                     "err": info["err"], "ca": info}
         return self.fail
 
 
@@ -232,6 +241,7 @@ async def _connect(c, host, first):
         c.step = "handshake"
         w.write(first)
         await w.drain()                  # aquí corre el handshake
+        health.tls_hs += 1               # desde el arranque (diagnóstico del paso ca)
         return r, w
     except BaseException:
         await _close(w)

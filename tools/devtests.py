@@ -137,7 +137,18 @@ class Load(threading.Thread):
                     n["bytes"] / 1024, self.worst_ms))
 
 
-PATHS = {"apps": b"a", "tg": b"t", "all": b"b", "head": b"h"}
+PATHS = {"apps": b"a", "tg": b"t", "all": b"b", "head": b"h", "ca": b"c"}
+
+
+def ca_line(i):
+    """Una línea del diagnóstico de la carga de la CA (0.7.8; = sync/live.py)."""
+    return ("paso ca: fallo al cargar %s, certificado %s de %s (%s B): %s | archivo %s B, stat %s B,"
+            " BEGIN %s, PEM %s | %s s desde el arranque, contexto n.º %s%s, %s handshakes"
+            " antes | ESP-IDF %s B, bloque %s B, gc libre %s B" % (
+                i["file"], i["cert"], i["certs"], i["cert_len"], i["err"], i["size"],
+                i["stat"], i["begin"], "completo" if i["pem_ok"] else "INCOMPLETO",
+                i["up_s"], i["ctx_n"], " (el primero)" if i["first"] else "", i["hs_n"],
+                i["idf"], i["big"], i["gc_free"]))
 
 
 def order(path=None, gate=False):
@@ -209,6 +220,10 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=Fal
                   " handshake %s B); web abiertos %s, en TIME_WAIT ~%s" % (
                       f["err"], f["step"], f["host"], f["idf"], f["big"], f["big_pre"],
                       f["web_open"], f["web_tw"]))
+        ca = r.get("ca_fails")
+        if ca:                           # 0.7.8: fallos al cargar la CA (salieran o no)
+            print("    carga de CA con fallo: %d (primer intento: %s)" % (ca, r.get("ca_first")))
+            print("    " + ca_line(r["ca_fail"]))
         if r.get("gate"):
             print("    con gate: %d en vivo, %d al modo por reinicio (%s%% en vivo)"
                   % (r["ok"], r["gated"], r.get("live_pct")))

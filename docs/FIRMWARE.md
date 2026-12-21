@@ -205,6 +205,27 @@ intentar en vivo. Con `SYNC_DRY_RUN = True` el envío en vivo manda
 `APPS_SCRIPT_URL` en `secrets.py`, HEAD a los hosts de prueba. Resultado en
 `/api/status` → `sync.live` y `/sync_live.json`.
 
+### tlstest de 0.7.7 y cambios de 0.7.8
+
+`apps` con gate y carga: 19/20 OK, 0 gate, 0 reintentos, margen vivo 5 088–6 224 B,
+web 0 cortadas. El único fallo fue el intento 1: `ValueError('invalid cert')` en
+74 ms, antes de conectar, con ESP-IDF holgado (`idf_min` 55 896 B, bloque 53 248 B)
+y siendo el **primer contexto TLS desde el arranque** (arranque 17:04, prueba 17:05).
+MicroPython 1.23 convierte cualquier error de `mbedtls_x509_crt_parse` en
+«invalid cert», así que no dice qué pasó. Analizar `gts.pem` es más que leer:
+trae GTS R1 (RSA-4096) y GTS R4 (EC P-384), y para R4 mbedTLS ya corre
+`mbedtls_ecp_check_pubkey` (multiplicaciones con el acelerador MPI del ESP32,
+`MBEDTLS_MPI_MUL_MPI_ALT`). Sin handshakes previos, es el primer uso del MPI tras
+el arranque.
+
+| Cambio 0.7.8 | Dónde |
+|---|---|
+| quiet (web 503, BLE en pausa) empieza ANTES de crear el contexto: la CA se analiza sin tráfico web | `sync/post.py` |
+| cada certificado se carga aparte (seek + read, sin subir el pico de Python): el fallo dice cuál (gts n.º 1 = R1 RSA, n.º 2 = R4 EC) | `sync/tlsctx.py` |
+| fallo al cargar → `CAError` con archivo, certificado, tamaño leído y de `stat`, BEGIN/END, s desde el arranque, n.º de contexto y de handshakes desde el arranque, ESP-IDF libre/bloque y gc libre; el contexto a medias se suelta y se recoge en el acto | `sync/tlsctx.py`, `system/health.py` (`tls_ctx`, `tls_hs`) |
+| un reintento del paso `ca` (gc.collect + `SYNC_LIVE_RETRY_MS`); si sale queda en `retries` y el diagnóstico en `ca_fail` (log del envío en vivo y de tlstest) | `sync/post.py`, `sync/conn.py`, `sync/live.py`, `sync/tlstest.py` |
+| `tlstest --path ca`: solo crea el contexto con todas las CA, sin red ni hora (para reproducir justo tras el arranque) | `sync/post.py`, `system/console.py`, `tools/deploy.py`, `tools/devtests.py` |
+
 ### tlstest de 0.7.6 y cambios de 0.7.7
 
 Con carga: `head` sin gate 20/20 (0 ENOMEM, 0 reintentos, margen vivo mín

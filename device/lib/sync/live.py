@@ -48,6 +48,17 @@ def load():
         return None
 
 
+def ca_line(i):
+    """Diagnóstico de la carga de la CA (0.7.8, paso ca; = tools/devtests.ca_line)."""
+    return ("paso ca: fallo al cargar %s, certificado %s de %s (%s B): %s | archivo %s B, stat %s B,"
+            " BEGIN %s, PEM %s | %s s desde el arranque, contexto n.º %s%s, %s handshakes"
+            " antes | ESP-IDF %s B, bloque %s B, gc libre %s B" % (
+                i["file"], i["cert"], i["certs"], i["cert_len"], i["err"], i["size"],
+                i["stat"], i["begin"], "completo" if i["pem_ok"] else "INCOMPLETO",
+                i["up_s"], i["ctx_n"], " (el primero)" if i["first"] else "", i["hs_n"],
+                i["idf"], i["big"], i["gc_free"]))
+
+
 async def _send(store, res, gate=True, dry=None, route=None):
     """El camino del envío en vivo, medido. tlstest lo llama igual (gate=False,
     dry=True): misma secuencia de imports, contexto, búfer, quiet y saltos."""
@@ -130,6 +141,10 @@ async def run(reason, agg=None, store=None):
                   res.get("gc_cap") or 0, res.get("gc_live_max") or 0, res.get("gc_grew"),
                   (" — " + (res.get("error") or res.get("aborted")))
                   if res.get("error") or gated else ""))
+        ca = res.get("ca_fail")
+        if ca:                           # 0.7.8: aunque el reintento haya salido
+            log.warn("sync", "en vivo: %s%s", "reintento OK tras " if res.get("ok") else "",
+                     ca_line(ca))
         f = res.get("fail")
         if f:
             log.warn("sync", "en vivo: falló en %s de %s (salto %d): %s; ESP-IDF %d B, bloque %d"
