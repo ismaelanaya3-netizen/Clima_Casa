@@ -132,7 +132,7 @@ def try_via(x, y, min_sep, allow_courtyard=False):
     v.SetLocked(True)
     b.Add(v)
     holes.append((x, y, r))
-    added.append((round(x, 2), round(y, 2)))
+    added.append((x, y))
     return True
 
 
@@ -142,6 +142,10 @@ INSET = 1.0
 U1 = b.FindFootprintByReference("U1").GetCourtyard(pcbnew.F_CrtYd).BBox()
 ANT_X1 = mm(U1.GetRight())  # borde derecho del módulo
 
+# Durante el cosido las islas se ven (sin borrado): así se les pone vía en vez de
+# perderlas; al final se borra solo lo que siga suelto.
+for z in gnd_zones():
+    z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_NEVER)
 fill()
 refresh_holes()
 
@@ -171,38 +175,33 @@ n_perim = len(added)
 for _ in range(3):
     fill()
     todo = 0
-    # Cada contorno relleno de F.Cu sin vía GND adentro es una isla (o una parte
-    # unida solo por pads): se le busca un punto que admita vía.
-    zf = [z for z in gnd_zones() if z.IsOnLayer(F)]
-    for z in zf:
-        polys = z.GetFilledPolysList(F)
-        for i in range(polys.OutlineCount()):
-            ol = polys.Outline(i)
-            bx = ol.BBox()
-            have = any(ol.PointInside(pcbnew.VECTOR2I(MM(x), MM(y))) for x, y in added)
-            if have:
-                continue
-            # ¿ya está unido al resto por algún pad o vía GND?
-            linked = False
-            for t in b.GetTracks():
-                if t.GetClass() == "PCB_VIA" and t.GetNetCode() == GND.GetNetCode() \
-                        and ol.PointInside(t.GetPosition()):
-                    linked = True
-                    break
-            if linked:
-                continue
-            todo += 1
-            x0, x1 = mm(bx.GetLeft()), mm(bx.GetRight())
-            y0, y1 = mm(bx.GetTop()), mm(bx.GetBottom())
-            done = False
-            yy = y0 + 0.4
-            while yy < y1 and not done:
-                xx = x0 + 0.4
-                while xx < x1 and not done:
-                    if ol.PointInside(pcbnew.VECTOR2I(MM(xx), MM(yy))):
-                        done = try_via(xx, yy, 1.0, allow_courtyard=True)
-                    xx += 0.15
-                yy += 0.15
+    # Cada contorno relleno (F.Cu o B.Cu) sin vía GND adentro es una isla (o una
+    # parte unida solo por pads): se le buscan puntos que admitan vía, una cada
+    # ~25 mm² para que una franja larga entre pistas no quede como antena.
+    for ly in (F, B):
+        for z in [z for z in gnd_zones() if z.IsOnLayer(ly)]:
+            polys = z.GetFilledPolysList(ly)
+            for i in range(polys.OutlineCount()):
+                ol = polys.Outline(i)
+                bx = ol.BBox()
+                inside = [t for t in b.GetTracks() if t.GetClass() == "PCB_VIA"
+                          and t.GetNetCode() == GND.GetNetCode() and ol.PointInside(t.GetPosition())]
+                want = 1 + int(ol.Area() / 1e12 / 25) if ol.Area() / 1e12 < 300 else 1
+                if len(inside) >= want:
+                    continue
+                todo += 1
+                got = len(inside)
+                x0, x1 = mm(bx.GetLeft()), mm(bx.GetRight())
+                y0, y1 = mm(bx.GetTop()), mm(bx.GetBottom())
+                yy = y0 + 0.4
+                while yy < y1 and got < want:
+                    xx = x0 + 0.4
+                    while xx < x1 and got < want:
+                        if ol.PointInside(pcbnew.VECTOR2I(MM(xx), MM(yy))) and \
+                                try_via(xx, yy, 1.0 if not got else 5.0, allow_courtyard=True):
+                            got += 1
+                        xx += 0.15
+                    yy += 0.15
     if not todo:
         break
 print("vías en islas:", len(added) - n_perim)
@@ -270,12 +269,32 @@ for _ in range(4):
                 break
         if not done:
             bx = grp[0][1].BBox()
-            print("grupo sin punto de unión cerca de", mm(bx.GetCenter()))
+            if sum(ol.Area() for _, ol in grp) > 2e12:   # astillas: se borran al final
+                print("grupo sin punto de unión cerca de", mm(bx.GetCenter()))
 print("vías de unión de grupos:", len(added) - n_before)
 
 # lo que quede suelto se elimina del relleno
 for z in gnd_zones():
     z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
 fill()
+
+# Vía de cosido que no quedó en el plano principal de ninguna capa (cayó en una
+# astilla que el relleno acaba de borrar): se quita del archivo.
+main, _ = groups()
+loose = [(x, y) for x, y in added
+         if not any(ol.PointInside(pcbnew.VECTOR2I(MM(x), MM(y))) for _, ol in main)]
 pcbnew.SaveBoard(P, b)
-print("total vías de cosido:", len(added))
+if loose:
+    gnd = GND.GetNetCode()
+
+    def keep(m):
+        vx, vy, net = float(m.group(1)), float(m.group(2)), int(m.group(3))
+        hit = net == gnd and any(abs(vx - x) < 0.006 and abs(vy - y) < 0.006 for x, y in loose)
+        return "" if hit else m.group(0)
+    txt = re.sub(r"\n\s*\(via locked \(at ([-\d.]+) ([-\d.]+)\)[^\n]*\(net (\d+)\)[^\n]*",
+                 keep, open(P).read())
+    open(P, "w").write(txt)
+    b = pcbnew.LoadBoard(P)
+    pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+    pcbnew.SaveBoard(P, b)
+print("total vías de cosido:", len(added) - len(loose), "(quitadas sueltas: %d)" % len(loose))

@@ -5,10 +5,11 @@ Proyecto hecho para KiCad 7.0 (también abre en 8 y 9, que lo convierten al guar
 ## Contenido
 
 - `ClimaCasa_v2/`: proyecto de KiCad (.kicad_pro, .kicad_sch, .kicad_pcb). Incluye también:
-  - `ClimaCasa_v2.dsn`: exportación para Freerouting, con la clase Power ya asignada.
+  - `ClimaCasa_v2.dsn`: exportación para Freerouting de la placa terminada.
   - `drc_report.txt`: informe de DRC.
 - `ClimaCasa_v2_esquematico.pdf` y `ClimaCasa_v2_colocacion.png`: vistas rápidas del esquemático y de la colocación.
-- `fabricacion/`: BOM y CPL en formato JLCPCB.
+- `ClimaCasa_v2_FCu.png` y `ClimaCasa_v2_BCu.png`: cobre de cada cara con los planos rellenos (render de KiCad, vista desde arriba).
+- `fabricacion/`: BOM y CPL en formato JLCPCB, `gerbers/` y `ClimaCasa_v2_gerbers_JLCPCB.zip` (Gerbers + taladros).
 - `PINES_Y_CAMBIOS_FIRMWARE.md`: mapa de pines v2 y cambios para el firmware.
 - `scripts/`: generadores en Python. `design.py` es la fuente única de partes y redes.
 
@@ -17,26 +18,30 @@ Proyecto hecho para KiCad 7.0 (también abre en 8 y 9, que lo convierten al guar
 | Elemento | Estado |
 |---|---|
 | Esquemático | 96 componentes y 66 redes. La netlist exportada por KiCad coincide con design.py (0 discrepancias, 0 redes de un solo pin). Es un esquemático "por etiquetas": cada pin lleva su etiqueta de red, así que es correcto eléctricamente pero no se lee como un dibujo hecho a mano |
-| PCB | 76 × 66 mm, 2 capas, el 51 % del área de la v1 (110 × 90 mm). 96 footprints colocados, 0 solapes de courtyard. Los pads del PCB coinciden con la netlist. Tiene planos GND en las dos caras |
-| Ruteo | **Sin rutear**: quedan unas 166 conexiones en ratsnest. No pude ejecutar Freerouting en este entorno |
-| DRC (pcbnew 7) | 0 errores de clearance con la regla de `ClimaCasa_v2.kicad_dru` (ver «Revisión de arranque»), 0 de courtyard y 0 de footprint. Solo quedan conexiones sin rutear, avisos de serigrafía en el borde (bornera, USB y antena sobresalen a propósito) y 7 avisos de "starved thermal" en los pads del USB-C |
+| PCB | 76 × 66 mm, 2 capas, 1,6 mm. 95 footprints (H3 quitado), 0 solapes de courtyard. Los pads coinciden con design.py |
+| Ruteo | **Completo**. A mano: buck, VIN, USB (`route_manual.py`) y fanout de U3/U6/U7 (`prep_route.py`); el resto con Freerouting 2.0.1 |
+| Planos GND | En F.Cu y B.Cu, cosidos con vías en el perímetro (~3,5 mm), en el borde superior junto a la antena (~2 mm, fuera de la zona de exclusión) y en cada isla; ~110 vías de cosido. En B.Cu solo quedan astillas sueltas de ≤ 9 mm² (entre pistas paralelas, sin vía posible), que el relleno elimina |
+| DRC (pcbnew 7) | **0 errores y 0 sin rutear.** Quedan 27 avisos: 24 de serigrafía en el borde (borneras, USB y antena sobresalen a propósito), C7 y J3 de serigrafía, y U1 distinto de la librería (taladro y conexión del EP, a propósito) |
 | ERC | No se ejecutó, porque kicad-cli 7 no tiene ERC. Hay que correrlo en KiCad: Inspeccionar → ERC |
-| Reglas | Las de JLCPCB estándar. Clase Default: pista de 0,3 mm, clearance de 0,15 mm y vía de 0,7/0,35 mm. Clase Power: pista de 0,6 mm y vía de 0,9/0,45 mm |
+| Reglas | JLCPCB estándar. Clases: Default 0,25 mm / clearance 0,15 / vía 0,6/0,3; Power (GND, +3V3, +5V, 5V_BUCK, SW, VBUS) 0,5 mm / 0,25 / vía 0,8/0,4; VIN (VIN, VIN_F, VIN_RAW) 0,8 mm / 0,25 / vía 0,9/0,45. +3V3 baja a 0,25–0,4 mm solo en tramos fijos junto a pads finos (U3, U6, U7). Taladro mínimo 0,3 mm |
 
-## Cómo terminar el ruteo
+## Ruteo y cierre (reproducible)
 
-1. Abre `ClimaCasa_v2.kicad_pro` y revisa la colocación. Lo más importante:
-   - El buck (U4, L1, C11, C12) tiene que quedar compacto, con el lazo de SW lo más corto posible.
-   - C1 y C2 van pegados a los pines 3V3 del módulo.
-   - Los agujeros H3 y H4 quedaron en el centro de la zona de potencia. Muévelos si estorban.
-2. Ruta a mano primero las redes críticas:
-   - El lazo del buck: SW, el condensador de BST y el retorno a GND.
-   - USB_DP/USB_DN como par corto.
-   - El nodo VIN.
-3. Para el resto, usa Freerouting:
-   - Opción A: el plugin de Freerouting desde el Plugin and Content Manager.
-   - Opción B: `java -jar freerouting.jar -de ClimaCasa_v2.dsn -do ClimaCasa_v2.ses` e importar el .ses con Archivo → Importar → Specctra Session.
-4. Pulsa B para rellenar las zonas y luego corre ERC y DRC. Por último, genera los Gerbers.
+Desde la placa con la colocación (`route_manual.py` ya aplicado):
+
+1. `python3 scripts/prep_route.py ClimaCasa_v2/ClimaCasa_v2.kicad_pcb`: quita H3; conexión sólida al plano (sin alivio térmico) del EP del ESP32 (pad 39, con sus 12 vías a 0,3 mm, como pide Espressif), U3, J1, U5, U8, U9, C2, C50 y R13 (alivios con una sola rama → «starved thermal»); fanout fijo de U3, U6/U7 y la GND de C32/R8; área sin pistas en B.Cu bajo U6 (plano continuo bajo el MAX31865).
+2. `scripts/autoroute.sh <freerouting.jar>`: exporta el DSN, `fixdsn.py` fija las clases (Freerouting no adelgaza la potencia) y el contorno de ruteo, corre Freerouting sin interfaz y `ses_import.py` importa el resultado conservando lo bloqueado.
+3. `python3 scripts/finish_pcb.py ClimaCasa_v2/ClimaCasa_v2.kicad_pcb`: limpia sobras de Freerouting, pone las vías de cosido (perímetro, antena, islas de las dos caras, bolsillos) y rellena.
+4. `python3 scripts/fab_export.py`: Gerbers, taladros (PTH y NPTH aparte, mm), zip, CPL y comprobación de la BOM.
+
+`pcbnew.SaveBoard` reescribe el `.kicad_pro`: tras cada paso, restaurarlo desde git si cambió.
+
+**USB:** DP/DN van a 0,25 mm, cortos y paralelos (~25 mm). En 1,6 mm de FR-4 los 90 Ω diferenciales no se pueden lograr en 2 capas sin pistas de ~0,15 mm muy juntas; a 12 Mb/s (USB full speed) con este largo no importa.
+
+## Fabricación (JLCPCB)
+
+- Subir `fabricacion/ClimaCasa_v2_gerbers_JLCPCB.zip`: 2 capas, 1,6 mm, FR-4. Taladros: 0,3 / 0,4 / 0,45 / 0,6 / 1,2 mm PTH y 0,65 / 3,2 mm NPTH.
+- Montaje: `BOM_ClimaCasa_v2_JLCPCB.csv` y `CPL_ClimaCasa_v2_JLCPCB.csv` (Mid X/Y desde la esquina inferior izquierda del borde; rotación de KiCad).
 
 ## LCSC
 

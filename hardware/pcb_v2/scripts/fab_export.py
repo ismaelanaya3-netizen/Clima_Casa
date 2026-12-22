@@ -58,7 +58,7 @@ for ref in refs:
     rows.append([ref, "%.3fmm" % (pcbnew.ToMM(q.x) - x0), "%.3fmm" % (y1 - pcbnew.ToMM(q.y)),
                  "Top" if fp.GetLayer() == pcbnew.F_Cu else "Bottom", "%g" % rot])
 with open(CPL, "w", newline="") as f:
-    w = csv.writer(f)
+    w = csv.writer(f, lineterminator="\n")
     w.writerow(["Designator", "Mid X", "Mid Y", "Layer", "Rotation"])
     w.writerows(rows)
 print("CPL:", len(rows), "piezas")

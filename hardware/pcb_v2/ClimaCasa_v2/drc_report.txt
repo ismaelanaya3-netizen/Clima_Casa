@@ -1,7 +1,7 @@
-** Drc report for /tmp/claude-0/s/421653968999/scratchpad/d_c2/ClimaCasa_v2.kicad_pcb **
-** Created on 2026-12-22 00:41:40 **
+** Drc report for /tmp/claude-0/s/421653968999/scratchpad/d_d3/ClimaCasa_v2.kicad_pcb **
+** Created on 2026-12-22 00:48:40 **
 
-** Found 26 DRC violations **
+** Found 27 DRC violations **
 [silk_overlap]: Silkscreen overlap
     Rule: board setup constraints silk; Severity: warning
     @(156.4750 mm, 123.0500 mm): Reference 'C7'
@@ -9,6 +9,9 @@
 [silk_over_copper]: Silkscreen clipped by solder mask
     Local override; Severity: warning
     @(114.5000 mm, 157.2400 mm): Reference 'J3'
+[lib_footprint_mismatch]: Footprint 'ESP32-WROOM-32D' does not match copy in library 'RF_Module'.
+    Local override; Severity: warning
+    @(110.0000 mm, 109.5000 mm): Footprint U1
 [silk_edge_clearance]: Silkscreen clipped by board edge
     Rule: board setup constraints silk; Severity: warning
     @(176.0000 mm, 166.0000 mm): Line on Edge.Cuts

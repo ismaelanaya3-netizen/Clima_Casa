@@ -25,6 +25,12 @@ if h3:
 # Conexión sólida a los planos (EP del ESP32 con su matriz de 12 vías, U3, J1 y la
 # pata de GND del LDO U5, que además disipa por el plano; U8, U9, C2, C50 y R13 tienen
 # el GND entre pistas y el alivio térmico quedaba con una sola rama)
+# Las 12 vías del EP del ESP32 traen taladro de 0,2 mm en la huella de KiCad: a 0,3 mm,
+# el mínimo estándar de JLCPCB en 2 capas (anillo 0,15 mm; el cobre no cambia)
+for p in b.FindFootprintByReference("U1").Pads():
+    if p.GetNumber() == "39" and p.HasHole() and p.GetDrillSize().x < pcbnew.FromMM(0.3):
+        p.SetDrillSize(pcbnew.VECTOR2I(pcbnew.FromMM(0.3), pcbnew.FromMM(0.3)))
+
 for ref in ("U1", "U3", "J1", "U5", "U8", "U9", "C2", "C50", "R13"):
     for p in b.FindFootprintByReference(ref).Pads():
         if p.GetNetname() == "GND":
