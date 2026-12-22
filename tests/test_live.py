@@ -53,6 +53,9 @@ class TestLive(unittest.TestCase):
     def setUp(self):
         self.saved = (config.SYNC_MODE, trigger.live_fails, trigger.live_busy,
                       trigger.live_last, trigger._go, config.SYNC_ENABLED)
+        tq = trigger.tg_queued
+        self.addCleanup(setattr, trigger, "tg_queued", tq)
+        trigger.tg_queued = lambda: False
         self.went = []
         trigger._go = lambda reason, **kw: self.went.append((reason, kw))
         trigger.live_fails, trigger.live_busy, trigger.live_last = 0, False, None
@@ -76,10 +79,9 @@ class TestLive(unittest.TestCase):
             res.pop("error", None)
             res["aborted"] = aborted
 
-        async def fake_send(store, dry, quiet=None, watch=None, gate=False, route=None,
-                            tg=False, tg_only=False, tg_until=None):
+        async def fake_send(store, dry, quiet=None, watch=None, gate=False, route=None, **kw):
             self.calls.append((store, dry, quiet is not None, watch is not None, gate))
-            self.tg_calls.append((tg, tg_only))
+            self.tg_calls.append(kw)
             return dict(res)
         post.send = fake_send
         live = importlib.import_module("sync.live")
@@ -87,11 +89,25 @@ class TestLive(unittest.TestCase):
         asyncio.run(live.run(reason, agg, store="S"))
         return trigger.live_last
 
-    def test_urgent_only_telegram(self):
-        self.run_live(True, reason="urgent")
-        self.assertEqual(self.tg_calls, [(True, True)])
-        self.run_live(True)
-        self.assertEqual(self.tg_calls[-1], (True, False))
+    def test_live_never_telegram(self):
+        self.run_live(True)                                 # 0.8.1: Telegram solo por reinicio
+        self.assertEqual(self.tg_calls, [{}])
+
+    def test_telegram_goes_by_reboot(self):
+        config.SYNC_MODE, config.SYNC_ENABLED = "live", True
+        started = []
+        orig = asyncio.create_task
+        asyncio.create_task = lambda c: (started.append(c), c.close())
+        try:
+            trigger.tg_queued = lambda: True                # mensajes en la cola
+            trigger.request_manual()
+            self.assertEqual(self.went, [("manual", {"ag": None})])
+            trigger.tg_queued = lambda: False
+            self.assertTrue(trigger.request_urgent(1765065600))
+            self.assertEqual(self.went[-1][0], "urgent")    # urgente: siempre por reinicio
+            self.assertEqual(started, [])
+        finally:
+            asyncio.create_task = orig
 
     def test_ok_result_fields(self):
         r = self.run_live(True)

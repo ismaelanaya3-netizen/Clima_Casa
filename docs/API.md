@@ -305,16 +305,16 @@ Desde 0.8.0 (fase 5), `/api/status` → `alerts` lleva:
 
 - `enabled` (`TG_ENABLED`);
 - `on` (alerta activa), `told` (el usuario ya lo sabe), `since`, `peak`, `peak_ts`;
-- `last_alert` (último aviso, para el cooldown) y `queued` (avisos encolados en este
-  arranque);
+- `last_alert` (último aviso, para el cooldown);
 - `quiet` (`[22, 6]`), `summary_at` (`[7, 21]`), `silenced` (eventos esperando el
   resumen de las 7:00);
 - `outbox`: los mensajes en cola, como `"<ts>_<tipo>"`. El tipo es `a` alerta,
   `b` «ya bajó», `r` resumen o `p` prueba.
 
-`sync.live` y los pasos del modo envío añaden `tg`: `sent`, `left` y `error`. Los
-saltos a Telegram aparecen en `hops` como `tg:a`, `tg:b`, `tg:r` o `tg:p`. En
-`tlstest`, `summary` es el mensaje de prueba encolado, `tg` el resultado y
-`summary_ok` dice si llegó; con `--summary`, `pass` lo exige. **`/api/latest` no
-cambia.**
+Desde 0.8.1 Telegram sale solo por reinicio. En `sync.last`, el paso de Apps Script
+(o el paso `telegram`) lleva `post.tg`, con `sent`, `left` y `error`, y los saltos
+a Telegram aparecen en `post.hops` como `tg:a`, `tg:b`, `tg:r` o `tg:p`. Los motivos
+nuevos de `sync.last.reason` son `urgent` y `tgtest` (el resumen de prueba).
+`sync.live` ya no lleva `tg`. En `tlstest`, `summary` es el mensaje de prueba
+encolado; se manda después, en el modo envío. **`/api/latest` no cambia.**
 

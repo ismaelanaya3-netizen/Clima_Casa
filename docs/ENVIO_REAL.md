@@ -146,13 +146,19 @@ También van las alertas silenciadas, la alerta activa, los sensores sin datos e
 el tramo y las baterías bajo `bat_low`.
 
 **Cómo sale:** los textos se arman en el modo normal y quedan en la cola `/tg_out/`
-(un archivo por mensaje). El envío horario los manda después de Apps Script, con el
-mismo contexto TLS (gts + godaddy), como mucho `TG_PER_SEND` (3) por envío. Con
-`SYNC_DRY_RUN = True` sale solo Telegram.
+(un archivo por mensaje). Desde 0.8.1, **Telegram sale solo en el modo envío por
+reinicio**, donde hay ~56 KB libres. En vivo, el montón de Python crecía en pleno
+envío y dejaba a ESP-IDF casi en 0.
 
-Una alerta o un «ya bajó» pide además un **envío urgente** que solo manda la cola,
-como mucho uno cada `SYNC_URGENT_MIN_S` (15 min) y respetando el gate. En el modo
-por reinicio, Telegram se salta si quedan menos de `TG_MIN_LEFT_S` (15 s) del tope.
+- Si a la hora del envío hay mensajes en la cola, ese envío va por reinicio aunque
+  `SYNC_MODE = "live"`: Apps Script y después Telegram, en la misma sesión TLS
+  (gts + godaddy), como mucho `TG_PER_SEND` (3) mensajes.
+- Sin mensajes en la cola, el envío en vivo queda solo para Apps Script.
+- Con `SYNC_DRY_RUN = True` sale solo Telegram.
+
+Una alerta o un «ya bajó» pide además un **envío urgente**, siempre por reinicio, que
+solo manda la cola, como mucho uno cada `SYNC_URGENT_MIN_S` (15 min). Telegram se
+salta si quedan menos de `TG_MIN_LEFT_S` (15 s) del tope del modo envío.
 
 Un mensaje se borra de la cola solo con HTTP 200. Si falla, se reintenta en el
 envío siguiente sin duplicarse, porque el nombre del archivo es la clave. Lo que
@@ -160,14 +166,18 @@ lleva más de 2 días en la cola se descarta.
 
 **Activarlo:**
 
-1. Con `TG_ENABLED = False` (así viene la 0.8.0), manda un resumen de prueba de las
+1. Con `TG_ENABLED = False` (así vienen la 0.8.0 y la 0.8.1), manda un resumen de prueba de las
    últimas 15 h:
 
    ```bash
    python tools/deploy.py tlstest --path tg --summary
    ```
 
-   Llega «🧪 [PRUEBA] Últimas 15 h …» y la prueba dice `resumen de prueba: ENVIADO`.
+   Corren los envíos en vivo de la prueba (con `getMe`, sin mandar mensajes). Al
+   terminar, la tarjeta se reinicia en modo envío (`sr=tgtest`) y manda ahí el
+   resumen. `deploy.py` sigue el serial hasta `[sync] fin`. Llega «🧪 [PRUEBA]
+   Últimas 15 h …» y el monitor dice `resumen de prueba por el modo envío
+   (tgtest): ENVIADO ✓`.
 2. Si llegó bien y se lee bien en el celular: `TG_ENABLED = True` en `config.py` y
    `python tools/deploy.py`.
 

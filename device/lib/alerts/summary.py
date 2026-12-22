@@ -50,9 +50,16 @@ def bounds(end_ts, off):
     return "día", end_ts - ((h - config.QUIET_END_H) % 24) * 3600, end_ts
 
 
+def _weekday(ts, off):
+    """0 = lunes … 6 = domingo (aquí y no en core.timeutil, que es residente)."""
+    import time
+
+    return time.gmtime(ts + off - timeutil.EPOCH_OFFSET)[6]
+
+
 def head(kind, frm, to, off, test=False):
     y, mo, d = timeutil.civil(to - 1, off)[:3]
-    wd = DAYS[timeutil.weekday(to - 1, off)]
+    wd = DAYS[_weekday(to - 1, off)]
     icon = {"noche": "🌙 Noche", "día": "☀️ Día"}.get(kind, "🧪 [PRUEBA] Últimas %d h" % (
         (to - frm) // 3600))
     return "%s %s–%s · %s %d/%02d" % (icon, hhmm(frm, off), hhmm(to, off), wd, d, mo)

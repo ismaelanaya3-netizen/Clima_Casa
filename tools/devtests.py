@@ -172,6 +172,7 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=Fal
     print("→ orden tlstest por el serial (la app sigue corriendo; Ctrl-C aborta el monitor)")
     buf = b""
     started = False
+    tg_ok = None
     last = 0
     t0 = time.time()
     result = None
@@ -193,6 +194,8 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=Fal
                     result = json.loads(text[len("[tlstest] FIN "):])
                 elif text:
                     print("  " + text)
+        if summary and result is not None and result.get("summary") and not result.get("abort"):
+            tg_ok = _follow_tgtest(s)
     except KeyboardInterrupt:
         print("\n(monitor interrumpido; la prueba sigue en la tarjeta: /api/status → tlstest)")
     finally:
@@ -261,7 +264,32 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=Fal
     if not r["http_served"]:
         print("    ⚠ ninguna petición web durante la prueba: repítela con --load o con el"
               " dashboard abierto para medir el peor caso.")
+    if summary:
+        print("    resumen de prueba por el modo envío (tgtest): %s" % {
+            True: "ENVIADO ✓", False: "NO SALIÓ ✗", None: "sin dato (ver /api/status →"
+            " sync.last)"}[tg_ok])
+        return r["pass"] and bool(tg_ok)
     return r["pass"]
+
+
+def _follow_tgtest(s, timeout_s=120):
+    """0.8.1: tras el FIN, la tarjeta se reinicia en modo envío (sr=tgtest) y manda
+    el resumen de prueba. Sigue el serial hasta «[sync] fin». → True/False/None."""
+    print("→ resumen de prueba: la tarjeta se reinicia en modo envío por reinicio…")
+    buf, ok, t0 = b"", None, time.time()
+    while time.time() - t0 < timeout_s:
+        buf += s.read(512)
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            text = line.decode("utf-8", "replace").rstrip()
+            if not text.startswith("[sync]"):
+                continue
+            print("  " + text)
+            if text.startswith("[sync] Telegram "):
+                ok = text.startswith("[sync] Telegram OK")
+            if text.startswith("[sync] fin"):
+                return ok
+    return ok
 
 
 if __name__ == "__main__":

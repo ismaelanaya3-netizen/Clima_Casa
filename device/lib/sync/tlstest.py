@@ -153,9 +153,9 @@ def _preflight(route):
 
 
 def _summary(route):
-    """--summary (0.8.0): deja en la cola un resumen [PRUEBA] de las últimas 15 h;
-    el primer envío de la prueba lo manda (aunque TG_ENABLED sea False).
-    → motivo para no empezar, o None."""
+    """--summary (0.8.0): deja en la cola un resumen [PRUEBA] de las últimas 15 h.
+    Desde 0.8.1 lo manda el modo envío por reinicio al terminar la prueba (sr=
+    tgtest), aunque TG_ENABLED sea False. → motivo para no empezar, o None."""
     if route not in ("tg", "all"):
         return "--summary necesita --path tg o all"
     from core.lazy import unload
@@ -176,7 +176,8 @@ def _summary(route):
     except Exception as e:  # noqa: BLE001
         return "no se pudo armar el resumen: %r" % e
     finally:
-        unload("alerts.summary")
+        for m in ("alerts.summary", "alerts.engine", "alerts.outbox", "alerts", "sync.tg"):
+            unload(m)
     return None
 
 
@@ -239,7 +240,7 @@ async def run(n=N, route=None, gate=False, summary=False):
              "ms_max": 0, "ms_sum": 0, "http_served": 0, "http_held": 0, "growths": 0,
              "http_dropped": 0, "http_lost": 0, "abort": None, "note": None,
              "quiet": {"web_503": config.TLS_WEB_HOLD, "ble_pause": config.TLS_PAUSE_BLE},
-             "try": [], "summary": None, "tg": None}
+             "try": [], "summary": None}
     served0, held0, grow0 = server.served, server.held, health.growths
     drop0, lost0 = server.dropped, server.hold_lost
     route, why, state["note"] = _preflight(route)
@@ -260,10 +261,7 @@ async def run(n=N, route=None, gate=False, summary=False):
         for i in range(n):
             health.risk("tlstest:%d" % i)
             r = {}
-            await live._send(api.store, r, gate=gate, dry=True, route=route,  # = en vivo
-                             tg="test" if summary else False)
-            if r.get("tg"):
-                state["tg"] = r["tg"]    # el resumen de prueba (sale en el primero)
+            await live._send(api.store, r, gate=gate, dry=True, route=route)   # = en vivo
             gc.collect()
             health.watch()
             st = state
@@ -334,12 +332,7 @@ async def run(n=N, route=None, gate=False, summary=False):
         st["running"] = False
         st["ms_avg"] = st["ms_sum"] // st["done"] if st["done"] else None
         st["pass"] = _pass(st, n)
-        if summary:                      # 0.8.0: y el resumen de prueba llegó (HTTP 200)
-            t = st["tg"] or {}
-            st["summary_ok"] = bool(t.get("sent")) and not t.get("error")
-            st["pass"] = st["pass"] and st["summary_ok"]
-            print("[tlstest] resumen de prueba: %s" % (
-                "ENVIADO" if st["summary_ok"] else "NO SALIÓ (%s)" % (t.get("error") or "-")))
+
         st["idf_ok"] = _idf_ok(st)
         st["live_pct"] = st["ok"] * 100 // st["done"] if st["done"] else None
         st["criterion"] = ("%s, margen vivo de Python >= %d B"
@@ -359,11 +352,16 @@ async def run(n=N, route=None, gate=False, summary=False):
                  "PASA" if st["pass"] else "NO PASA",
                  (" — " + st["abort"]) if st["abort"] else "")
         running = False
+        go_tg = summary and st["summary"] and not st["abort"]
         state = None                     # el resultado queda en /tlstest.json
+        if go_tg:
+            # 0.8.1: Telegram solo por reinicio (en vivo dejaba a ESP-IDF casi en 0):
+            # el resumen de prueba sale en el modo envío, sr=tgtest
+            print("[tlstest] resumen de prueba → modo envío por reinicio (tgtest)")
+            trigger._go("tgtest")
         from core.lazy import unload
 
-        for m in ("sync.tlstest", "sync.live", "sync.post", "sync.tg", "alerts.outbox",
-                  "sync.conn", "sync.payload",
+        for m in ("sync.tlstest", "sync.live", "sync.post", "sync.conn", "sync.payload",
                   "sync.httpresp",
                   "sync.tlsctx", "sync.memwatch", "sync.quiet"):
             unload(m)

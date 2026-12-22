@@ -197,6 +197,32 @@ python tools/deploy.py tlstest --path tg --summary
 El último paso manda el resumen de prueba aunque `TG_ENABLED = False`. Si llegó
 bien, pon `TG_ENABLED = True` y vuelve a correr `deploy.py`.
 
+**0.8.1.** En la placa, la 0.8.0 mandó el resumen de prueba en vivo con ESP-IDF en
+1 384 B (bloque 544 B): el montón de Python creció en pleno envío. Además, el
+margen vivo de los 20 envíos bajó a 4,3–4,7 KB (~6 KB con la 0.7.8). Las causas,
+medidas con el port unix 1.23 y los mismos módulos congelados (64 bits; en el
+ESP32 es más o menos la mitad):
+
+| Qué | 64 bits | ESP32 (aprox.) | Dónde pesaba |
+|---|---|---|---|
+| `alerts.engine` + paquete `alerts` + el estado del motor | 1 568 B | ~0,8 KB | residente, siempre |
+| `alerts.outbox` (y `sync.tg`, de tamaño parecido) | 896 B | ~0,45 KB cada uno | en cada envío en vivo, aunque la cola estuviera vacía |
+
+Qué cambia:
+
+- Telegram sale **solo por reinicio**. Con mensajes en la cola, o si es urgente, el
+  envío va por reinicio (Apps Script + Telegram en la misma sesión). El envío en
+  vivo queda para Apps Script y no importa nada de Telegram.
+- `alerts.engine` ya no es residente. Su estado vive en la RTC: `app.py` lo carga
+  solo si la cuna está ≥ `alert_t_on` o hay una cuenta o alerta en curso, y lo
+  descarga después. `/api/status` también lo descarga.
+- `timeutil.weekday` pasó a `alerts/summary.py`.
+- `tlstest --summary` hace los envíos en vivo solo con `getMe` y, al terminar,
+  reinicia en modo envío (`sr=tgtest`) para mandar el resumen.
+
+En reposo, lo único residente nuevo frente a la 0.7.9 son las funciones de
+`app.py` y `trigger.tg_queued` y 6 constantes de `config.py`: unos cientos de bytes.
+
 **Umbrales:** `/config.json` pisa los valores de `config.py`. Si `/api/channels` →
 `thresholds` muestra todavía `alert_t_on` 27, `alert_t_off` 26,5, `alert_min_s`
 600 y `alert_cooldown_s` 1800, fíjalos:

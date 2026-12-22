@@ -15,7 +15,6 @@ import asyncio
 import gc
 
 import config
-from alerts import engine
 from ble import scanner
 from core import aggregate, clock, timeutil
 from core.channels import format_mac
@@ -72,18 +71,31 @@ def _index(chs, cid):
     return None
 
 
-def _alert(ts, ble, bi, ei, t_ble, t_rtd, agg):
-    """Fase 5: la muestra de la cuna (dentro del rango plausible) al evaluador."""
+_hot = 1   # 0 = la cuna está bajo alert_t_on y no hay nada en curso: no se carga el evaluador
+
+
+def _alert(ts, t, c, ext, agg):
+    """Fase 5: la muestra de la cuna al evaluador (alerts.engine). 0.8.1: el
+    evaluador NO queda residente (su estado vive en la RTC): se carga solo si la
+    cuna está ≥ alert_t_on o hay una alerta/cuenta en curso, y se descarga."""
+    global _hot
     from web import api
 
-    t = t_ble[bi]
-    c = ble[bi]
+    th = api.th
     if t is not None and c.t_min is not None and not c.t_min * 100 <= t <= c.t_max * 100:
         t = None                       # fuera de rango: no dispara alertas
+    if not _hot and (t is None or t < th["alert_t_on"] * 100):
+        return
     try:
-        engine.feed(ts, t, api.th, t_rtd[ei] if ei is not None else None, agg)
+        from alerts import engine
+
+        engine.feed(ts, t, th, ext, agg)
+        _hot = 1 if engine.E.on or engine.E.since else 0
     except Exception as e:  # noqa: BLE001 — una alerta nunca tumba el registro
         log.error("alerts", "evaluador: %r", e)
+    finally:
+        for m in ("alerts.engine", "alerts.summary", "alerts.outbox", "alerts"):
+            unload(m)
 
 
 def _summary(end_ts, ble, rtd_chs, table, store):
@@ -101,8 +113,8 @@ def _summary(end_ts, ble, rtd_chs, table, store):
     except Exception as e:  # noqa: BLE001
         log.error("alerts", "resumen: %r", e)
     finally:
-        unload("alerts.summary")
-        unload("alerts.outbox")
+        for m in ("alerts.summary", "alerts.outbox", "alerts.engine", "alerts"):
+            unload(m)
         gc.collect()
 
 
@@ -130,7 +142,7 @@ async def _store_task(ble, rtd_chs, table, samples, store, agg):
             _summary(record.ts_of(rec) + config.AGG_WINDOW_S, ble, rtd_chs, table, store)
         # después de guardar: un envío urgente por reinicio no pierde el registro
         if bi is not None:
-            _alert(ts, ble, bi, ei, t_ble, t_rtd, agg)
+            _alert(ts, t_ble[bi], ble[bi], t_rtd[ei] if ei is not None else None, agg)
         if rec is not None:
             trigger.after_record(record.ts_of(rec), agg)
 

@@ -58,9 +58,23 @@ def _go(reason, **extra):
     health.restart("sync_req", sync=1, sr=reason, **extra)
 
 
+def tg_queued():
+    """¿Hay mensajes de Telegram en la cola (alerts/outbox, sin las pruebas)?
+    Solo os.listdir: no carga alerts.outbox ni sync.tg en el modo normal."""
+    import os
+
+    try:
+        return any(n[-2:] in ("_a", "_b", "_r") for n in os.listdir("/tg_out"))
+    except OSError:
+        return False
+
+
 def _send(reason, agg=None, **extra):
-    """Envía según config.SYNC_MODE: en vivo (tarea asyncio) o por reinicio."""
-    if config.SYNC_MODE == "live":
+    """Envía según config.SYNC_MODE: en vivo (tarea asyncio) o por reinicio.
+    0.8.1: Telegram sale SOLO por reinicio (~56 KB libres): con mensajes en la
+    cola, o si es urgente, el envío va por reinicio aunque SYNC_MODE sea "live"
+    (Apps Script + Telegram en la misma sesión TLS)."""
+    if config.SYNC_MODE == "live" and reason != "urgent" and not tg_queued():
         if live_busy:
             log.info("sync", "envío %s omitido: ya hay uno en vivo en curso", reason)
             return False
@@ -72,6 +86,8 @@ def _send(reason, agg=None, **extra):
             rtcstate.update(**extra)
         asyncio.create_task(live.run(reason, agg))
         return True
+    if config.SYNC_MODE == "live":
+        log.info("sync", "envío %s por reinicio: Telegram en cola", reason)
     _go(reason, ag=agg.dump() if agg is not None else None, **extra)
     return True
 
@@ -90,8 +106,9 @@ def after_record(rec_ts, agg=None):
 
 
 def request_urgent(now_ts, agg=None):
-    """Envío inmediato (alertas, fase 5): solo la cola de Telegram. False si el
-    límite de frecuencia lo impide (el mensaje sale en el envío horario)."""
+    """Envío inmediato (alertas, fase 5): solo la cola de Telegram, siempre por
+    reinicio. False si el límite de frecuencia lo impide (el mensaje sale en el
+    envío horario)."""
     if paused or not config.SYNC_ENABLED:
         return False
     try:

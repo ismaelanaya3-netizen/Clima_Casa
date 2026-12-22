@@ -33,11 +33,6 @@ def civil(unix, offset_s=0):
     return time.gmtime(unix + offset_s - EPOCH_OFFSET)[:6]
 
 
-def weekday(unix, offset_s=0):
-    """0 = lunes … 6 = domingo (igual en MicroPython y CPython)."""
-    return time.gmtime(unix + offset_s - EPOCH_OFFSET)[6]
-
-
 def yyyymmdd(unix, offset_s=0):
     y, m, d = civil(unix, offset_s)[:3]
     return y * 10000 + m * 100 + d

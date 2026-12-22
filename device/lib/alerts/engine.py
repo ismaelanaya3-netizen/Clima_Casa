@@ -12,6 +12,9 @@
 #     Una alerta que sigue activa a las 06:00 NO se avisa entonces: solo el
 #     resumen de las 7:00 la menciona (y desde ahí su «ya bajó» sí se manda).
 # Estado en la memoria RTC (clave al): sobrevive al reinicio del envío horario.
+# 0.8.1: el módulo no queda residente: app.py lo importa solo cuando la cuna
+# está ≥ alert_t_on o hay algo en curso y lo descarga después; cada carga
+# relee el estado de la RTC.
 import config
 from core import timeutil
 
@@ -82,7 +85,6 @@ class Engine:
 # ---------------------------------------------------------------- modo normal
 
 E = None
-events = 0          # avisos encolados en este arranque (diagnóstico)
 
 
 def _engine():
@@ -130,7 +132,6 @@ def _silence(kind, ts, t):
 def feed(ts, t, th, ext=None, agg=None):
     """Una muestra del canal de la cuna (c100 ya con offset y dentro del rango
     plausible, o None). Encola avisos y pide el envío urgente si toca."""
-    global events
     e = _engine()
     before = e.dump()
     evs = e.step(ts, t, th)
@@ -151,7 +152,6 @@ def feed(ts, t, th, ext=None, agg=None):
             text = summary.down_text(et, e.peak, e.peak_ts, since, th, config.TZ_OFFSET_S)
         unload("alerts.summary")
         outbox.put(ets, kind[0], text)
-        events += 1
         from sync import trigger
 
         trigger.request_urgent(ets, agg)
@@ -169,4 +169,4 @@ def state():
     e = _engine()
     return {"on": bool(e.on), "told": bool(e.told), "since": e.since or None,
             "peak": e.peak / 100 if e.on else None, "peak_ts": e.peak_ts if e.on else None,
-            "last_alert": e.last or None, "queued": events}
+            "last_alert": e.last or None}
