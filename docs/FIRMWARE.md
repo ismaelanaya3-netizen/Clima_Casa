@@ -223,6 +223,22 @@ Qué cambia:
 En reposo, lo único residente nuevo frente a la 0.7.9 son las funciones de
 `app.py` y `trigger.tg_queued` y 6 constantes de `config.py`: unos cientos de bytes.
 
+Medido en la placa (`tlstest --path tg`, sin carga ni `--summary`): 20/20, margen
+vivo de 6 288–7 280 B (la 0.8.0 daba 4,3–4,7 KB), 0 crecimientos y un envío 1
+limpio. La caída del envío 1 en las corridas con `--summary` venía de **armar el
+resumen en el modo normal**.
+
+**0.8.2: nada de Telegram se arma en el modo normal.**
+
+- A las 07:00 y 21:00 `app.py` solo deja la marca `/tg_out/<ts>_r`, con la batería
+  y el último dato de cada sensor (`app.sens`), y pide el envío.
+- Una alerta deja `/tg_out/<ts>_a` o `_b`, con sus números (`trigger.tg_put`: solo
+  `os` y `json`, que es de C).
+- El modo envío por reinicio, antes de conectarse, arma los textos
+  (`alerts/render.py` con `core.settings`, `alerts.summary` y la flash), los
+  descarga y recolecta. Después manda Apps Script y Telegram en la misma sesión.
+- `tlstest --summary` también solo marca; el armado y el envío ocurren en `sr=tgtest`.
+
 **Umbrales:** `/config.json` pisa los valores de `config.py`. Si `/api/channels` →
 `thresholds` muestra todavía `alert_t_on` 27, `alert_t_off` 26,5, `alert_min_s`
 600 y `alert_cooldown_s` 1800, fíjalos:

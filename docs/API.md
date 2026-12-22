@@ -314,7 +314,9 @@ Desde 0.8.0 (fase 5), `/api/status` → `alerts` lleva:
 Desde 0.8.1 Telegram sale solo por reinicio. En `sync.last`, el paso de Apps Script
 (o el paso `telegram`) lleva `post.tg`, con `sent`, `left` y `error`, y los saltos
 a Telegram aparecen en `post.hops` como `tg:a`, `tg:b`, `tg:r` o `tg:p`. Los motivos
-nuevos de `sync.last.reason` son `urgent` y `tgtest` (el resumen de prueba).
+nuevos de `sync.last.reason` son `urgent` y `tgtest` (el resumen de prueba). Desde
+0.8.2, `sync.last.render` dice cuántos mensajes se armaron en ese modo envío y en
+cuánto tiempo (`n`, `ms`, `error`).
 `sync.live` ya no lleva `tg`. En `tlstest`, `summary` es el mensaje de prueba
 encolado; se manda después, en el modo envío. **`/api/latest` no cambia.**
 

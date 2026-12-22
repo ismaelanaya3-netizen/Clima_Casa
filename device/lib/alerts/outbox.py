@@ -2,9 +2,10 @@
 #
 # Un archivo por mensaje en DIR, nombrado "<ts>_<tipo>" (a alerta, b ya bajó,
 # r resumen, p prueba): el orden alfabético es el cronológico y el nombre es la
-# clave contra duplicados (put de un nombre que ya existe no hace nada). El
-# archivo guarda el texto ya codificado como cadena JSON: sync/tg.py lo manda
-# por partes, sin cargarlo entero. Solo se borra con HTTP 200 de Telegram; si
+# clave contra duplicados (put de un nombre que ya existe no hace nada). Desde
+# 0.8.2 el modo normal deja un registro mínimo («{…}», sync/trigger.tg_put) y el
+# modo envío lo reemplaza por el texto (alerts/render.py), codificado como
+# cadena JSON: sync/tg.py lo manda por partes, sin cargarlo entero. Solo se borra con HTTP 200 de Telegram; si
 # falla, se reintenta en el siguiente envío. Tope MAX archivos y MAX_AGE_S de
 # antigüedad (un mensaje viejo ya no sirve y uno que Telegram rechaza siempre no
 # debe atascar la cola).
@@ -46,6 +47,24 @@ def put(ts, kind, text):
     os.rename(tmp, path(name))
     prune()
     return name
+
+
+def is_spec(name):
+    """0.8.2: ¿registro mínimo («{…}», lo arma alerts/render.py) o texto listo?"""
+    try:
+        with open(path(name)) as f:
+            return f.read(1) == "{"
+    except OSError:
+        return False
+
+
+def replace(name, text):
+    """El registro mínimo pasa a ser el texto (cadena JSON) del mismo mensaje."""
+    tmp = path(name + ".tmp")
+    with open(tmp, "w") as f:
+        f.write(json.dumps(text))
+    done(name)
+    os.rename(tmp, path(name))
 
 
 def done(name):

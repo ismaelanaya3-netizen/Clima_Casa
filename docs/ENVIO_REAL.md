@@ -145,10 +145,19 @@ Por cada canal con datos: mín–máx y promedio. En la cuna, además, el tiempo
 También van las alertas silenciadas, la alerta activa, los sensores sin datos en
 el tramo y las baterías bajo `bat_low`.
 
-**Cómo sale:** los textos se arman en el modo normal y quedan en la cola `/tg_out/`
-(un archivo por mensaje). Desde 0.8.1, **Telegram sale solo en el modo envío por
-reinicio**, donde hay ~56 KB libres. En vivo, el montón de Python crecía en pleno
-envío y dejaba a ESP-IDF casi en 0.
+**Cómo sale:** desde 0.8.2 el modo normal (con BLE y web) no arma ningún texto.
+Solo deja en la cola `/tg_out/` un registro mínimo en JSON, un archivo por mensaje:
+
+| Mensaje | Qué guarda el registro |
+|---|---|
+| Resumen de las 7:00 o las 21:00 | la batería y la hora del último dato de cada sensor BLE asignado, `{"s": {id: [bat, ts]}}` |
+| Alerta | `{"t", "since", "ext"}` |
+| «Ya bajó» | `{"t", "since", "peak", "pts"}` |
+
+El texto se arma en el modo envío por reinicio, sin BLE ni web (`alerts/render.py`):
+lee la flash y toma de `/config.json` los nombres, los rangos plausibles y los
+umbrales. Desde 0.8.1, **Telegram sale solo en ese modo**, donde hay ~56 KB libres.
+En vivo, el montón de Python crecía en pleno envío y dejaba a ESP-IDF casi en 0.
 
 - Si a la hora del envío hay mensajes en la cola, ese envío va por reinicio aunque
   `SYNC_MODE = "live"`: Apps Script y después Telegram, en la misma sesión TLS
@@ -173,9 +182,9 @@ lleva más de 2 días en la cola se descarta.
    python tools/deploy.py tlstest --path tg --summary
    ```
 
-   Corren los envíos en vivo de la prueba (con `getMe`, sin mandar mensajes). Al
-   terminar, la tarjeta se reinicia en modo envío (`sr=tgtest`) y manda ahí el
-   resumen. `deploy.py` sigue el serial hasta `[sync] fin`. Llega «🧪 [PRUEBA]
+   El modo normal solo marca el resumen de prueba. Corren los envíos en vivo de la
+   prueba (con `getMe`, sin mandar mensajes). Al terminar, la tarjeta se reinicia
+   en modo envío (`sr=tgtest`), que arma ahí el resumen y lo manda. `deploy.py` sigue el serial hasta `[sync] fin`. Llega «🧪 [PRUEBA]
    Últimas 15 h …» y el monitor dice `resumen de prueba por el modo envío
    (tgtest): ENVIADO ✓`.
 2. Si llegó bien y se lee bien en el celular: `TG_ENABLED = True` en `config.py` y

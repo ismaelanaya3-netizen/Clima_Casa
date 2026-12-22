@@ -1,10 +1,9 @@
 # summary.py — Textos de Telegram (fase 5, 0.8.0): alerta, «ya bajó» y el
 # resumen de las 7:00 (noche QUIET_START_H–QUIET_END_H) y de las 21:00 (día
 # QUIET_END_H–21:00). Lógica pura: build() recibe las filas ya leídas y corre
-# igual en CPython (pruebas). queue() es el lado de la tarjeta: lee el
-# almacenamiento registro a registro (iter_range: nunca un día entero en RAM) y
-# deja el texto en la cola (alerts.outbox). Se importa solo para armar un texto
-# y se descarga después.
+# igual en CPython (pruebas). text() lee el almacenamiento registro a registro
+# (iter_range: nunca un día entero en RAM). 0.8.2: solo se importa en el MODO
+# ENVÍO por reinicio (alerts/render.py), nunca en el modo normal.
 import config
 from core import timeutil
 
@@ -143,27 +142,27 @@ def _rows(store, frm, to, n_ble, n_rtd):
         yield ts, tb + tr
 
 
-def queue(store, ble, rtd, table, th, end_ts, test=False):
-    """Arma el resumen que termina en end_ts y lo deja en la cola. test: últimas
-    15 h con «[PRUEBA]» (no toca las silenciadas ni la alerta activa). ble, rtd:
-    los canales en el orden del registro (core.aggregate.layout)."""
-    from alerts import engine, outbox
+def text(store, ble, rtd, th, end_ts, test=False, sens=None):
+    """El resumen que termina en end_ts (0.8.2: se arma en el MODO ENVÍO, leyendo
+    la flash). test: últimas 15 h con «[PRUEBA]» (no toca las silenciadas ni la
+    alerta activa). ble, rtd: canales en el orden del registro. sens: lo que dejó
+    el modo normal al marcar el resumen, {id: [batería %, ts del último dato]}."""
+    from alerts import engine
 
     off = config.TZ_OFFSET_S
+    sens = sens or {}
     if test:
         kind, frm, to = "prueba", end_ts - 15 * 3600, end_ts
     else:
         kind, frm, to = bounds(end_ts, off)
-    chans, missing, low = [], [], []
+    chans, low = [], []
     for pos, ch in enumerate(ble + rtd):
         if ch.kind == "ble" and ch.mac is None:
             continue                    # sin sensor asignado
         chans.append((ch.id, ch.name, pos, ch.t_min, ch.t_max))
-        if ch.kind == "ble" and table is not None:
-            s = table.get(ch.mac)
-            b = s.battery if s is not None else None
-            if b is not None and b < th["bat_low"]:
-                low.append((ch.name, b))
+        b = (sens.get(ch.id) or (None,))[0]
+        if b is not None and b < th["bat_low"]:
+            low.append((ch.name, b))
     sil = engine.silenced(clear=not test)
     e = engine.state()
     active = (e["since"], int(e["peak"] * 100)) if e["on"] and not test else None
@@ -176,12 +175,15 @@ def queue(store, ble, rtd, table, th, end_ts, test=False):
                     seen.add(pos)
             yield ts, v
 
-    title = head(kind, frm, to, off, test)
-    text = build(title, rows(), chans, config.BABY_ID, config.EXTERIOR_ID, th, off, sil,
-                 active, (), low, config.AGG_WINDOW_S)
-    missing = [n for _i, n, pos, _a, _b in chans if pos not in seen]
+    out = build(head(kind, frm, to, off, test), rows(), chans, config.BABY_ID,
+                config.EXTERIOR_ID, th, off, sil, active, (), low, config.AGG_WINDOW_S)
+    missing = []
+    for cid, n, pos, _a, _b in chans:
+        if pos not in seen:
+            last = (sens.get(cid) or (None, None))[1]
+            missing.append("%s (último %s)" % (n, hhmm(last, off)) if last else n)
     if missing:
-        text += "\n⚠️ Sin datos: " + ", ".join(missing)
+        out += "\n⚠️ Sin datos: " + ", ".join(missing)
     if active is not None:
         engine.mark_told()
-    return outbox.put(end_ts, "p" if test else "r", text)
+    return out

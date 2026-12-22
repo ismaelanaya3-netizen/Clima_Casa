@@ -31,6 +31,7 @@ def creds():
 
 
 def wanted(kinds=None, force=False):
+    # (cuenta también los registros sin armar: render los arma antes de mandar)
     """¿Hay algo que mandar? (TG_ENABLED salvo force, credenciales y cola)."""
     return (force or config.TG_ENABLED) and creds() is not None and bool(outbox.pending(kinds))
 
@@ -39,7 +40,7 @@ async def flush(c, res, kinds=None, until=None, limit=None):
     """Manda la cola (o solo esos tipos). until: ticks_ms límite para EMPEZAR un
     mensaje. → n.º enviados; res["tg"] = {"sent", "left", "error"}."""
     tok, chat = creds()
-    names = outbox.pending(kinds)
+    names = [n for n in outbox.pending(kinds) if not outbox.is_spec(n)]   # ya armados
     r = {"sent": 0, "left": len(names)}
     res["tg"] = r
     pre = '{"chat_id":%s,"disable_web_page_preview":true,"text":' % json.dumps(chat)

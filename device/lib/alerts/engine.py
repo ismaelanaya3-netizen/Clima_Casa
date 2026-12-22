@@ -143,17 +143,16 @@ def feed(ts, t, th, ext=None, agg=None):
             continue
         if not config.TG_ENABLED:
             continue
-        from alerts import outbox, summary
-        from core.lazy import unload
+        import json
 
-        if kind == "alerta":
-            text = summary.alert_text(et, since, ets, ext, th, config.TZ_OFFSET_S)
-        else:
-            text = summary.down_text(et, e.peak, e.peak_ts, since, th, config.TZ_OFFSET_S)
-        unload("alerts.summary")
-        outbox.put(ets, kind[0], text)
         from sync import trigger
 
+        # 0.8.2: solo el registro mínimo; el texto lo arma el modo envío (render)
+        if kind == "alerta":
+            spec = {"t": et, "since": since, "ext": ext}
+        else:
+            spec = {"t": et, "since": since, "peak": e.peak, "pts": e.peak_ts}
+        trigger.tg_put("%d_%s" % (ets, kind[0]), json.dumps(spec))
         trigger.request_urgent(ets, agg)
 
 

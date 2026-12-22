@@ -2,10 +2,10 @@
 # las 21:00, mín/máx/prom por canal, horas ≥ 30 °C, pico y delta con el
 # exterior, silenciadas, alerta activa, sensores sin datos y batería baja.
 import importlib
+import json
 import os
 import shutil
 import tempfile
-import types
 import unittest
 
 import _path  # noqa: F401
@@ -75,56 +75,87 @@ class TestBuild(unittest.TestCase):
         self.assertIn("Pico 31,2 °C a las 14:35", b)
 
 
-class TestQueue(unittest.TestCase):
+class TestRender(unittest.TestCase):
+    """0.8.2: el modo normal deja registros mínimos; el modo envío arma el texto."""
+
     def setUp(self):
-        # los de sys.modules AHORA (otra prueba pudo descargarlos): queue los importa
+        # los de sys.modules AHORA (otra prueba pudo descargarlos): render los importa
         global engine, outbox
         engine = importlib.import_module("alerts.engine")
         outbox = importlib.import_module("alerts.outbox")
+        self.render = importlib.import_module("alerts.render")
         self.tmp = tempfile.mkdtemp()
         self.saved = (outbox.DIR, engine.SIL_FILE, engine.E, config.TZ_OFFSET_S)
         outbox.DIR = os.path.join(self.tmp, "tg_out")
+        os.mkdir(outbox.DIR)
         engine.SIL_FILE = os.path.join(self.tmp, "alerts.json")
         engine.E = engine.Engine()
         config.TZ_OFFSET_S = OFF
-        self.ch = Channels(config.CHANNELS)
-        self.ble, self.rtd = layout(self.ch)
-        for c in self.ch.items:
-            c.t_min, c.t_max = 0, 70
-        self.store = Store(os.path.join(self.tmp, "data"), len(self.ble), len(self.rtd), 30, 0)
-        nb = len(self.ble)
+        ble, rtd = layout(Channels(config.CHANNELS))
+        self.ble = ble
+        self.store = Store(os.path.join(self.tmp, "data"), len(ble), len(rtd), 30, 0)
+        nb = len(ble)
         for i in range(9 * 12):                  # 22:00 → 06:55
             ts = at(22, 5 * i)
             tb = [3050 if i < 24 else 2800] + [None] * (nb - 1)
             self.store.append(record.pack(ts, tb, [6000] + [None] * (nb - 1),
-                                          [None, 2400] + [None] * (len(self.rtd) - 2)))
+                                          [None, 2400] + [None] * (len(rtd) - 2)))
+        self.cfg = os.path.join(self.tmp, "no_config.json")
 
     def tearDown(self):
         outbox.DIR, engine.SIL_FILE, engine.E, config.TZ_OFFSET_S = self.saved
         shutil.rmtree(self.tmp)
 
-    def test_night_summary_once(self):
-        engine._silence("sil_a", at(23), 3100)
-        table = {self.ble[0].mac: types.SimpleNamespace(battery=9)}
-        name = summary.queue(self.store, self.ble, self.rtd, table, TH, at(31))
-        self.assertEqual(name, "%d_r" % at(31))
-        self.assertIsNone(summary.queue(self.store, self.ble, self.rtd, table, TH, at(31)))
+    def put(self, name, spec):                   # = sync.trigger.tg_put
+        with open(outbox.path(name), "w") as f:
+            f.write(json.dumps(spec))
+
+    def text(self, name):
         with open(outbox.path(name)) as f:
-            import json
-            text = json.load(f)
+            return json.load(f)
+
+    def run_render(self):
+        return self.render.run(self.store, self.cfg)
+
+    def test_night_summary(self):
+        engine._silence("sil_a", at(23), 3100)
+        name = "%d_r" % at(31)
+        self.put(name, {"s": {self.ble[0].id: [9, at(30, 55)], "sala": [80, at(20, 10)]}})
+        self.assertTrue(outbox.is_spec(name))
+        self.assertEqual(self.run_render(), (1, None))
+        self.assertFalse(outbox.is_spec(name))
+        text = self.text(name)
         self.assertTrue(text.startswith("🌙 Noche 22:00–06:00"))
         self.assertIn("≥ 30,0 °C: 2 h 00 min", text)         # 24 registros de 5 min
         self.assertIn("(+6,5 vs exterior)", text)
         self.assertIn("🔕 Silenciadas: alerta 23:00", text)
         self.assertIn("🪫 Batería baja: %s 9 %%" % self.ble[0].name, text)
-        self.assertIn("⚠️ Sin datos: Sala, " + self.rtd[0].name, text)   # sin registros
+        self.assertIn("⚠️ Sin datos: Sala (último 20:10), Superficie culata", text)
         self.assertEqual(engine.silenced(), [])              # el resumen las consumió
+        self.assertEqual(self.run_render(), (0, None))       # ya armado: no se repite
 
     def test_test_summary_keeps_silenced(self):
         engine._silence("sil_a", at(23), 3100)
-        name = summary.queue(self.store, self.ble, self.rtd, None, TH, at(7), test=True)
-        self.assertTrue(name.endswith("_p"))
+        name = "%d_p" % at(31)
+        self.put(name, {"s": {}})
+        self.run_render()
+        self.assertIn("[PRUEBA] Últimas 15 h", self.text(name))
         self.assertEqual(len(engine.silenced()), 1)
+
+    def test_alert_and_down(self):
+        self.put("%d_a" % at(14, 15), {"t": 3012, "since": at(14), "ext": 2710})
+        self.put("%d_b" % at(15, 10), {"t": 2890, "since": at(14), "peak": 3120,
+                                       "pts": at(14, 35)})
+        self.assertEqual(self.run_render(), (2, None))
+        self.assertTrue(self.text("%d_a" % at(14, 15)).startswith("🔥 Cuna muy caliente: 30,1"))
+        self.assertIn("Pico 31,2 °C a las 14:35", self.text("%d_b" % at(15, 10)))
+
+    def test_bad_spec_stays(self):
+        self.put("%d_a" % at(14), {"t": 3012})
+        n, err = self.run_render()
+        self.assertEqual(n, 0)
+        self.assertIn("KeyError", err)
+        self.assertTrue(outbox.is_spec("%d_a" % at(14)))   # se reintenta después
 
     def test_active_alert_marked_told(self):
         e = engine.E
@@ -132,10 +163,13 @@ class TestQueue(unittest.TestCase):
         saved = engine._save
         engine._save = lambda e: None
         try:
-            summary.queue(self.store, self.ble, self.rtd, None, TH, at(31))
+            self.put("%d_r" % at(31), {"s": {}})
+            self.run_render()
         finally:
             engine._save = saved
         self.assertEqual(e.told, 1)
+        self.assertIn("⚠️ Alerta activa desde las 23:00 (pico 31,5 °C)",
+                      self.text("%d_r" % at(31)))
 
 
 if __name__ == "__main__":

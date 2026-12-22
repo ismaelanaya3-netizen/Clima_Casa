@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.8.1-mpy"
+FW_VERSION = "0.8.2-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines

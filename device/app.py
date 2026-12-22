@@ -94,28 +94,37 @@ def _alert(ts, t, c, ext, agg):
     except Exception as e:  # noqa: BLE001 — una alerta nunca tumba el registro
         log.error("alerts", "evaluador: %r", e)
     finally:
-        for m in ("alerts.engine", "alerts.summary", "alerts.outbox", "alerts"):
+        for m in ("alerts.engine", "alerts"):
             unload(m)
 
 
-def _summary(end_ts, ble, rtd_chs, table, store):
-    """A las SUMMARY_AT_H locales en punto: el resumen a la cola de Telegram."""
+def sens(ble, table):
+    """Último estado de cada sensor BLE asignado, para el resumen que se arma en
+    el modo envío (sin BLE): JSON {id: [batería % | null, ts del último dato | null]}.
+    También lo usa tlstest --summary."""
+    import json
+
+    now_ms, now = clock.ms(), timeutil.now_unix()
+    d = {}
+    for c in ble:
+        s = table.get(c.mac) if c.mac is not None else None
+        if s is not None:
+            d[c.id] = [s.battery, now - (now_ms - s.last_value_ms) // 1000
+                       if s.last_value_ms and now else None]
+    return json.dumps({"s": d})
+
+
+def _summary(end_ts, ble, table):
+    """A las SUMMARY_AT_H locales en punto: SOLO la marca del resumen (0.8.2), con
+    el estado de los sensores; el texto se arma en el modo envío (alerts/render)."""
     cv = timeutil.civil(end_ts, config.TZ_OFFSET_S)
     if not config.TG_ENABLED or cv[4] or cv[3] not in config.SUMMARY_AT_H:
         return
-    from web import api
-
     try:
-        from alerts import summary
-
-        summary.queue(store, ble, rtd_chs, table, api.th, end_ts)
-        log.info("alerts", "resumen de las %02d:00 en la cola de Telegram", cv[3])
+        trigger.tg_put("%d_r" % end_ts, sens(ble, table))
+        log.info("alerts", "resumen de las %02d:00 pendiente (se arma en el modo envío)", cv[3])
     except Exception as e:  # noqa: BLE001
         log.error("alerts", "resumen: %r", e)
-    finally:
-        for m in ("alerts.summary", "alerts.outbox", "alerts.engine", "alerts"):
-            unload(m)
-        gc.collect()
 
 
 async def _store_task(ble, rtd_chs, table, samples, store, agg):
@@ -139,7 +148,7 @@ async def _store_task(ble, rtd_chs, table, samples, store, agg):
             finally:
                 health.feed()
         if rec is not None:
-            _summary(record.ts_of(rec) + config.AGG_WINDOW_S, ble, rtd_chs, table, store)
+            _summary(record.ts_of(rec) + config.AGG_WINDOW_S, ble, table)
         # después de guardar: un envío urgente por reinicio no pierde el registro
         if bi is not None:
             _alert(ts, t_ble[bi], ble[bi], t_rtd[ei] if ei is not None else None, agg)

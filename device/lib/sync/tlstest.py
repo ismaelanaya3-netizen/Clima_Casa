@@ -153,31 +153,34 @@ def _preflight(route):
 
 
 def _summary(route):
-    """--summary (0.8.0): deja en la cola un resumen [PRUEBA] de las últimas 15 h.
-    Desde 0.8.1 lo manda el modo envío por reinicio al terminar la prueba (sr=
-    tgtest), aunque TG_ENABLED sea False. → motivo para no empezar, o None."""
+    """--summary (0.8.0): marca un resumen [PRUEBA] de las últimas 15 h. Desde
+    0.8.2 aquí solo se deja el registro mínimo con el estado de los sensores
+    (como a las 7:00/21:00): el texto se arma y se manda en el modo envío por
+    reinicio al terminar la prueba (sr=tgtest), aunque TG_ENABLED sea False.
+    → motivo para no empezar, o None."""
     if route not in ("tg", "all"):
         return "--summary necesita --path tg o all"
     from core.lazy import unload
     from sync import tg
 
-    if tg.creds() is None:
+    ok = tg.creds() is not None
+    unload("sync.tg")
+    unload("alerts.outbox")
+    if not ok:
         return "--summary necesita TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID en secrets.py"
-    from alerts import summary
+    import app
     from core import timeutil
     from core.aggregate import layout
+    from sync import trigger
     from web import api
 
     try:
-        ble, rtd = layout(api.channels)
-        state["summary"] = summary.queue(api.store, ble, rtd, api.table, api.th,
-                                         timeutil.now_unix(), test=True) or "ya en cola"
-        print("[tlstest] resumen de prueba en la cola: %s" % state["summary"])
+        name = "%d_p" % timeutil.now_unix()
+        trigger.tg_put(name, app.sens(layout(api.channels)[0], api.table))
+        state["summary"] = name
+        print("[tlstest] resumen de prueba marcado: %s (se arma en el modo envío)" % name)
     except Exception as e:  # noqa: BLE001
-        return "no se pudo armar el resumen: %r" % e
-    finally:
-        for m in ("alerts.summary", "alerts.engine", "alerts.outbox", "alerts", "sync.tg"):
-            unload(m)
+        return "no se pudo marcar el resumen: %r" % e
     return None
 
 

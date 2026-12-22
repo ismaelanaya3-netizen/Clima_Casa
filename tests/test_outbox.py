@@ -43,6 +43,7 @@ class TestOutbox(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.saved = outbox.DIR
         outbox.DIR = os.path.join(self.tmp, "tg_out")
+        os.mkdir(outbox.DIR)
 
     def tearDown(self):
         outbox.DIR = self.saved
@@ -98,6 +99,14 @@ class TestOutbox(unittest.TestCase):
         self.assertEqual(res["tg"]["left"], 1)
         n, res, _ = self.run_flush([200])                          # el siguiente envío
         self.assertEqual((n, outbox.pending()), (1, []))
+
+    def test_flush_skips_specs(self):
+        with open(outbox.path("%d_r" % T0), "w") as f:     # registro mínimo sin armar
+            f.write('{"s": {}}')
+        outbox.put(T0 + 1, "a", "listo")
+        n, res, sent = self.run_flush([200])
+        self.assertEqual((n, [x[3]["text"] for x in sent]), (1, ["listo"]))
+        self.assertEqual(outbox.pending(), ["%d_r" % T0])
 
     def test_flush_limit(self):
         for i in range(5):

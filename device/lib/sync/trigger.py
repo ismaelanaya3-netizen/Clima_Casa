@@ -58,13 +58,38 @@ def _go(reason, **extra):
     health.restart("sync_req", sync=1, sr=reason, **extra)
 
 
+TG_DIR = "/tg_out"
+
+
+def tg_put(name, body):
+    """0.8.2: deja en la cola de Telegram un registro mínimo (JSON, «{…}») que
+    alerts/render.py convierte en texto en el modo envío. Sin cargar módulos:
+    solo os. El nombre "<ts>_<tipo>" es la clave (si ya existe, no hace nada)."""
+    import os
+
+    try:
+        os.mkdir(TG_DIR)
+    except OSError:
+        pass
+    p = TG_DIR + "/" + name
+    try:
+        os.stat(p)
+        return False
+    except OSError:
+        pass
+    with open(p + ".tmp", "w") as f:
+        f.write(body)
+    os.rename(p + ".tmp", p)
+    return True
+
+
 def tg_queued():
     """¿Hay mensajes de Telegram en la cola (alerts/outbox, sin las pruebas)?
     Solo os.listdir: no carga alerts.outbox ni sync.tg en el modo normal."""
     import os
 
     try:
-        return any(n[-2:] in ("_a", "_b", "_r") for n in os.listdir("/tg_out"))
+        return any(n[-2:] in ("_a", "_b", "_r") for n in os.listdir(TG_DIR))
     except OSError:
         return False
 

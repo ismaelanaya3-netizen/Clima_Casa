@@ -109,6 +109,19 @@ class TestLive(unittest.TestCase):
         finally:
             asyncio.create_task = orig
 
+    def test_tg_put_once(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        saved = trigger.TG_DIR
+        trigger.TG_DIR = d + "/tg_out"
+        try:
+            self.assertTrue(trigger.tg_put("1_a", '{"t": 3012}'))
+            self.assertFalse(trigger.tg_put("1_a", '{"t": 1}'))   # la clave es el nombre
+            with open(trigger.TG_DIR + "/1_a") as f:
+                self.assertEqual(f.read(), '{"t": 3012}')
+        finally:
+            trigger.TG_DIR = saved
+
     def test_ok_result_fields(self):
         r = self.run_live(True)
         self.assertTrue(r["ok"])

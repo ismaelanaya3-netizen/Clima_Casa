@@ -39,13 +39,12 @@ MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rt
         "core.jump", "core.latest", "ble.bthome", "ble.sensors", "storage.record",
         "storage.store", "core.aggregate", "system.led", "system.wifi", "system.ntp",
         "sync.trigger", "rtd.pt100", "rtd.max31865", "rtd.manager", "web.jsonstream",
-        "ble.scanner", "web.query", "web.server", "web.watchdog", "web.api", "alerts.engine",
-        "app")
+        "ble.scanner", "web.query", "web.server", "web.watchdog", "web.api", "app")
 # Bajo demanda: se cargan al usarlos y se descargan (core.lazy) — no cuentan en reposo.
 LAZY = ("system.events", "system.bootinfo", "system.bootview", "core.settings", "core.history", "rtd.setup",
         "web.api_status", "appboot", "ble.capture", "sync.tlsctx", "sync.tlstest", "sync.runner",
         "system.degraded", "sync.quiet", "sync.memwatch", "sync.post", "sync.conn", "sync.payload", "sync.httpresp",
-        "sync.live", "sync.tg", "alerts.summary", "alerts.outbox")
+        "sync.live", "sync.tg", "alerts.summary", "alerts.outbox", "alerts.render", "alerts.engine")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))

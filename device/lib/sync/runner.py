@@ -212,6 +212,28 @@ def post_batch(budget_ms, tg_only=False, tg=True):
     return r
 
 
+def _render():
+    """0.8.2: arma aquí (sin BLE ni web) el texto de lo que el modo normal dejó en
+    la cola como registro mínimo: resúmenes, alertas, prueba (alerts/render.py)."""
+    t = time.ticks_ms()
+    try:
+        from alerts import render
+
+        n, err = render.run(_store(), now=timeutil.now_unix() or None)
+    except Exception as e:  # noqa: BLE001
+        n, err = 0, repr(e)[:80]
+    finally:
+        from core.lazy import unload
+
+        for m in ("alerts.render", "alerts.summary", "alerts.engine", "core.settings",
+                  "core.channels", "core.aggregate"):
+            unload(m)
+        gc.collect()
+    r = {"n": n, "ms": time.ticks_diff(time.ticks_ms(), t), "error": err}
+    _say("Telegram: %d mensajes armados en %d ms%s", n, r["ms"], (" — " + err) if err else "")
+    return r
+
+
 def _save(res):
     try:
         import json
@@ -246,12 +268,15 @@ def run():
         budget = (config.SYNC_MAX_S - config.SYNC_TLS_TIMEOUT_S - 5) * 1000
         test = res["reason"] == "tgtest"         # resumen de prueba (tlstest --summary)
         urgent = test or res["reason"] == "urgent"
+        from sync import tg
+
+        tg_any = tg.wanted(("p",), True) if test else tg.wanted(("a", "b", "r"))
+        tg = None
+        if tg_any:
+            rtcstate.update(risk="sync:render")
+            res["render"] = _render()
         hosts = config.SYNC_TEST_HOSTS if config.SYNC_DRY_RUN and not urgent else ()
         if urgent or config.SYNC_DRY_RUN:
-            from sync import tg
-
-            tg_any = tg.wanted(("p",), True) if test else tg.wanted(("a", "b", "r"))
-            tg = None
             if tg_any:
                 hosts = ()                 # en seco: Telegram en vez de las pruebas HEAD
                 rtcstate.update(risk="sync:tg")
