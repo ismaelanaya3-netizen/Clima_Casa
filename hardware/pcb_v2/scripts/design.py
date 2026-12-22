@@ -192,7 +192,7 @@ add("J6", ("Connector", "Screw_Terminal_01x03"), "RS232 TX RX GND", FP_TB3,
 # ---------------- Puntos de prueba y mecanica ----------------
 for i, net in enumerate(["VIN", V5, V3, GND, "U0TXD", "U0RXD", "IO0", "EN"], 1):
     add("TP%d" % i, ("Connector", "TestPoint"), net, FP_TP, {"1": net}, "", "Punto de prueba")
-for i in range(1, 5):
+for i in (1, 2, 4):  # H3 se quitó en el ruteo (H4 conserva su nombre)
     add("H%d" % i, ("Mechanical", "MountingHole"), "M3", FP_MH, {}, "", "")
 
 ESP32_PINS = [

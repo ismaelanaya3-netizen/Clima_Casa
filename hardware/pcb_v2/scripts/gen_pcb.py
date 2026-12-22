@@ -166,7 +166,7 @@ yb = pack(esp_pass + usb, XR, Y0 + 1.5, RW)
 ya = pack(rtd1, X0 + 1.5, mod_bottom + 1.5, 19.5)
 ya = pack(rtd2, X0 + 1.5, ya + 1.5, 19.5)
 yc = pack(com, X0 + 22.0, yb + 1.0, CW)
-yp = pack(power + ["H3", "H4"], X0 + 22.5 + CW, yb + 1.0, W - 22.5 - CW - 1.0)
+yp = pack(power + [r for r in ("H3", "H4") if r in fps], X0 + 22.5 + CW, yb + 1.0, W - 22.5 - CW - 1.0)
 yc = max(yc, yp)
 print("alturas: top", round(yb-Y0,1), "rtd", round(ya-Y0,1), "power", round(yp-Y0,1), "max", round(yc-Y0,1))
 used = max(ya, yc) - Y0
