@@ -201,6 +201,14 @@ bien, pon `TG_ENABLED = True` y vuelve a correr `deploy.py`.
 `thresholds` muestra todavía `alert_t_on` 27, `alert_t_off` 26,5, `alert_min_s`
 600 y `alert_cooldown_s` 1800, fíjalos:
 
+En el `cmd` de Windows (`curl.exe` viene con Windows 10/11; en PowerShell usa `curl.exe`, no `curl`):
+
+```bat
+curl -X POST http://192.168.1.6/api/config -H "Authorization: Bearer TU_API_TOKEN" -H "Content-Type: application/json" -d "{\"thresholds\": {\"alert_t_on\": 30.0, \"alert_t_off\": 29.0, \"alert_min_s\": 900, \"alert_cooldown_s\": 7200}}"
+```
+
+En bash:
+
 ```bash
 curl -X POST http://<ip>/api/config -H "Authorization: Bearer <API_TOKEN>" -d '{"thresholds": {"alert_t_on": 30.0, "alert_t_off": 29.0, "alert_min_s": 900, "alert_cooldown_s": 7200}}'
 ```
