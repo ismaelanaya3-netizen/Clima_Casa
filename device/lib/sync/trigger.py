@@ -52,8 +52,49 @@ live_fails = 0      # envíos en vivo fallidos seguidos (RAM: el reinicio lo pon
 live_last = None    # resultado del último envío en vivo de este arranque
 
 
+def ble_dump():
+    """0.8.3: último valor ACEPTADO de cada canal BLE (orden de aggregate.layout),
+    para la RTC (clave bt): "t,h,ts/t,h,ts/…" (vacío = sin valor). Al volver del
+    reinicio appboot lo precarga y el sensor no queda «confirmando» 1–2 min."""
+    try:
+        from core import aggregate, clock, timeutil
+        from web import api
+
+        now = timeutil.now_unix()
+        if not now or api.table is None or api.channels is None:
+            return None
+        now_ms = clock.ms()
+        out = []
+        for c in aggregate.layout(api.channels)[0]:
+            s = api.table.get(c.mac) if c.mac is not None else None
+            if s is None or s.temp_c100 is None or not s.last_value_ms:
+                out.append("")
+            else:
+                out.append("%d,%s,%d" % (s.temp_c100, "" if s.hum_p100 is None else s.hum_p100,
+                                         now - (now_ms - s.last_value_ms) // 1000))
+        return "/".join(out) if any(out) else None
+    except Exception:  # noqa: BLE001 — nunca impide el reinicio
+        return None
+
+
+def ble_parse(text, now, max_age_s):
+    """Lo inverso de ble_dump: → [(t c100, h p100 | None, edad s) | None, …] por
+    posición BLE; None si vacío, ilegible, del futuro o más viejo que max_age_s."""
+    out = []
+    for part in (text or "").split("/"):
+        try:
+            t, h, ts = part.split(",")
+            age = now - int(ts)
+            v = (int(t), int(h) if h else None, age)
+        except ValueError:
+            v = None
+        out.append(v if v is not None and now and 0 <= v[2] <= max_age_s else None)
+    return out
+
+
 def _go(reason, **extra):
     extra = {k: v for k, v in extra.items() if v is not None}
+    extra["bt"] = ble_dump()
     log.warn("sync", "reinicio en modo envío (%s)", reason)
     health.restart("sync_req", sync=1, sr=reason, **extra)
 

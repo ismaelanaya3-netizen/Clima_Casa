@@ -109,6 +109,46 @@ class TestLive(unittest.TestCase):
         finally:
             asyncio.create_task = orig
 
+    def test_ble_dump_parse(self):
+        import types
+        from core import aggregate, clock, timeutil
+        from core.channels import Channels
+        ch = Channels(config.CHANNELS)
+        ble = aggregate.layout(ch)[0]
+        macs = [c.mac for c in ble if c.mac is not None]
+        self.assertTrue(macs)
+        now, now_ms = 1797904500, clock.ms()
+        table = {macs[0]: types.SimpleNamespace(temp_c100=2948, hum_p100=5860,
+                                                last_value_ms=now_ms - 20000)}
+        api = types.SimpleNamespace(table=table, channels=ch)
+        web = importlib.import_module("web")
+        saved = sys.modules.get("web.api"), timeutil.now_unix, getattr(web, "api", None)
+        sys.modules["web.api"] = api
+        web.api = api
+        timeutil.now_unix = lambda: now
+        try:
+            text = trigger.ble_dump()
+        finally:
+            if saved[0] is not None:
+                sys.modules["web.api"] = saved[0]
+            else:
+                del sys.modules["web.api"]
+            if saved[2] is not None:
+                web.api = saved[2]
+            else:
+                del web.api
+            timeutil.now_unix = saved[1]
+        self.assertNotIn(";", text)
+        self.assertNotIn("=", text)                      # cabe en rtcstate
+        got = trigger.ble_parse(text, now + 10, 900)
+        i = [c.mac for c in ble].index(macs[0])
+        self.assertEqual(got[i][:2], (2948, 5860))
+        self.assertAlmostEqual(got[i][2], 30, delta=1)
+        self.assertEqual(sum(v is not None for v in got), 1)
+        self.assertEqual(trigger.ble_parse(text, now + 2000, 900)[i], None)   # viejo
+        self.assertEqual(trigger.ble_parse("2900,,%d/x" % now, now, 900),
+                         [(2900, None, 0), None])
+
     def test_tg_put_once(self):
         import tempfile
         d = tempfile.mkdtemp()

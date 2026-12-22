@@ -55,12 +55,21 @@ class TestBuild(unittest.TestCase):
         lines = text.split("\n")
         self.assertEqual(lines[0], "T")
         self.assertEqual(lines[1], "👶 Cuna: 28,5–32,4 °C · prom 29,9")
-        self.assertEqual(lines[2], "   ≥ 30,0 °C: 30 min · pico 32,4 a las 22:25 (+7,9 vs exterior)")
+        self.assertEqual(lines[2], "   ≥ 30,0 °C: 30 min · pico 32,4 a las 22:25 (7,9 °C más caliente que afuera)")
         self.assertNotIn("Sala:", text)          # 99,99 °C fuera del rango plausible
         self.assertEqual(lines[3], "Exterior: 23,9–25,0 °C · prom 24,5")
         self.assertIn("🔕 Silenciadas: alerta 23:10 (31,1 °C)", text)
         self.assertIn("⚠️ Alerta activa desde las 23:10 (pico 32,4 °C)", text)
         self.assertIn("🪫 Batería baja: Sala 12 %", text)
+
+    def test_vs_out_and_humidity(self):
+        self.assertEqual(summary.vs_out(-300), "3,0 °C más fresca que afuera")
+        self.assertEqual(summary.vs_out(790), "7,9 °C más caliente que afuera")
+        self.assertEqual(summary.vs_out(-4), "igual que afuera")
+        chans = [("hab_principal", "Cuna", 0, 10, 45)]
+        rows = [(at(22), [2800], 5549), (at(22, 5), [2900], 6851), (at(22, 10), [2850], None)]
+        text = summary.build("T", iter(rows), chans, "hab_principal", "x", TH, OFF)
+        self.assertEqual(text.split("\n")[1], "👶 Cuna: 28,0–29,0 °C · prom 28,5 · HR 55–69 %")
 
     def test_empty(self):
         text = summary.build("T", iter(()), [("x", "X", 0, None, None)], "x", "y", TH, OFF)
@@ -127,7 +136,8 @@ class TestRender(unittest.TestCase):
         text = self.text(name)
         self.assertTrue(text.startswith("🌙 Noche 22:00–06:00"))
         self.assertIn("≥ 30,0 °C: 2 h 00 min", text)         # 24 registros de 5 min
-        self.assertIn("(+6,5 vs exterior)", text)
+        self.assertIn("(6,5 °C más caliente que afuera)", text)
+        self.assertIn(" · HR 60–60 %", text.split("\n")[1])           # la cuna
         self.assertIn("🔕 Silenciadas: alerta 23:00", text)
         self.assertIn("🪫 Batería baja: %s 9 %%" % self.ble[0].name, text)
         self.assertIn("⚠️ Sin datos: Sala (último 20:10), Superficie culata", text)

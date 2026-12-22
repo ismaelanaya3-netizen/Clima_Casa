@@ -92,12 +92,32 @@ def _open_store(n_ble, n_rtd):
         return None
 
 
+def _seed_rtc(ble, table, now):
+    """0.8.3: el último valor aceptado de cada BLE que trigger._go dejó en la RTC
+    (clave bt) antes de un reinicio planeado. Gana sobre el registro: es más
+    nuevo y no depende de que la última ventana de 5 min tuviera dato."""
+    text = rtcstate.read().get("bt")
+    if not text:
+        return 0
+    rtcstate.update(bt=None)           # una sola vez
+    n = 0
+    now_ms = clock.ms()
+    for c, v in zip(ble, trigger.ble_parse(text, now, config.SENSOR_STALE_S)):
+        if v is not None and c.mac is not None and table.seed(c.mac, v[0], v[1],
+                                                              now_ms - v[2] * 1000):
+            n += 1
+    if n:
+        log.info("store", "%d sensores BLE precargados del reinicio planeado", n)
+    return n
+
+
 def _seed(ble, table, store, rtd_chs, samples):
     """Precarga la tabla BLE con el último registro (evita "sin datos" tras
     reiniciar) y da a cada PT100 su referencia para el detector de saltos."""
     now = timeutil.now_unix()
     rec = store.last() if store is not None and now else None
     if rec is None:
+        _seed_rtc(ble, table, now)
         return
     age = now - record.ts_of(rec) - config.AGG_WINDOW_S   # fin de la ventana
     age = age if age > 0 else 0
@@ -106,11 +126,12 @@ def _seed(ble, table, store, rtd_chs, samples):
         for i, c in enumerate(rtd_chs):
             if t_rtd[i] is not None and c.rtd_index is not None and c.rtd_index < len(samples):
                 samples[c.rtd_index].jump_ref = t_rtd[i] - c.t_offset_c100
-    if age > config.SENSOR_STALE_S:
-        return
-    n = aggregate.seed(ble, table, rec, len(rtd_chs), clock.ms() - age * 1000)
-    if n:
-        log.info("store", "%d sensores BLE precargados del último registro (hace %d s)", n, age)
+    if age <= config.SENSOR_STALE_S:
+        n = aggregate.seed(ble, table, rec, len(rtd_chs), clock.ms() - age * 1000)
+        if n:
+            log.info("store", "%d sensores BLE precargados del último registro (hace %d s)",
+                     n, age)
+    _seed_rtc(ble, table, now)
 
 
 def _resume(agg):

@@ -58,7 +58,8 @@ def _status_line(channels, table):
         c = channels.by_mac(s.mac)
         log.info("estado", "  %s %-16s T %s H %s bat %s RSSI %s hace %ds%s",
                  format_mac(s.mac), c.id if c is not None else "(sin asignar)",
-                 "%.2f" % (s.temp_c100 / 100) if s.temp_c100 is not None else "-",
+                 "%.2f" % (s.temp_c100 / 100) if s.temp_c100 is not None else (
+                     "conf %d/%d" % (s.jump_n, config.JUMP_CONFIRM) if s.confirming else "-"),
                  "%.1f" % (s.hum_p100 / 100) if s.hum_p100 is not None else "-",
                  s.battery if s.battery is not None else "-", s.rssi,
                  (now - s.last_rx_ms) // 1000, " (precargado)" if s.seeded else "")

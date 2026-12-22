@@ -13,6 +13,8 @@
 #   sr     motivo pedido para el envío (hourly, urgent, manual)
 #   ag     ventana de 5 min en curso al pedir el modo envío (Aggregator.dump);
 #          app.py la retoma y la borra al volver al modo normal
+#   bt     último valor aceptado de cada BLE al reiniciar (trigger.ble_dump,
+#          0.8.3): "t,h,ts/…"; appboot lo precarga y lo borra
 try:
     import machine
 except ImportError:  # CPython (pruebas)

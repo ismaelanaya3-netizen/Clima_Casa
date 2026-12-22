@@ -39,6 +39,13 @@ def down_text(t, peak, peak_ts, since, th, off):
         c(t), c(round(th["alert_t_off"] * 100)), c(peak), hhmm(peak_ts, off), hhmm(since, off))
 
 
+def vs_out(d):
+    """Diferencia cuna − exterior (c100) → «3,0 °C más fresca que afuera»."""
+    if (abs(d) + 5) // 10 == 0:
+        return "igual que afuera"
+    return "%s °C más %s que afuera" % (c(abs(d)), "caliente" if d > 0 else "fresca")
+
+
 def bounds(end_ts, off):
     """end_ts: instante de las 7:00 o de las 21:00 locales. → (tipo, desde, hasta
     exclusivo): 7:00 → noche QUIET_START_H–QUIET_END_H; si no → día QUIET_END_H–end."""
@@ -66,7 +73,8 @@ def head(kind, frm, to, off, test=False):
 
 def build(title, rows, chans, baby, ext, th, off, sil=(), active=None, missing=(),
           low_bat=(), window_s=300):
-    """rows: (ts, [T c100 | None, …]) en el orden de pos. chans: [(id, nombre, pos,
+    """rows: (ts, [T c100 | None, …]) o (ts, [T…], HR p100 de la cuna | None), T en
+    el orden de pos. chans: [(id, nombre, pos,
     t_min, t_max)] (rango plausible en °C, o None). baby/ext: id de la cuna y del
     exterior. sil: [[tipo "a"|"b", ts, t]]. active: (desde, pico c100) o None."""
     st = {}
@@ -79,7 +87,17 @@ def build(title, rows, chans, baby, ext, th, off, sil=(), active=None, missing=(
             bpos = pos
         if cid == ext:
             epos = pos
-    for ts, v in rows:
+    hr = None                           # [mín, máx] HR de la cuna (p100)
+    for row in rows:
+        ts, v = row[0], row[1]
+        h = row[2] if len(row) > 2 else None
+        if h is not None:
+            if hr is None:
+                hr = [h, h]
+            elif h < hr[0]:
+                hr[0] = h
+            elif h > hr[1]:
+                hr[1] = h
         for cid, _n, pos, lo, hi in chans:
             t = v[pos]
             if t is None or (lo is not None and not lo * 100 <= t <= hi * 100):
@@ -109,12 +127,14 @@ def build(title, rows, chans, baby, ext, th, off, sil=(), active=None, missing=(
         avg = (2 * s[1] + s[0]) // (2 * s[0])          # redondeo hacia arriba en ,5
         line = "%s%s: %s–%s °C · prom %s" % ("👶 " if cid == baby else "", name, c(s[2]),
                                              c(s[3]), c(avg))
+        if cid == baby and hr is not None:
+            line += " · HR %d–%d %%" % ((hr[0] + 50) // 100, (hr[1] + 50) // 100)
         out.append(line)
         if cid == baby and pk is not None:
             d = "≥ %s °C: %s · pico %s a las %s" % (c(on), _dur(hot * window_s), c(pk[0]),
                                                      hhmm(pk[1], off))
             if pk[2] is not None:
-                d += " (%s vs exterior)" % c(pk[0] - pk[2], True)
+                d += " (%s)" % vs_out(pk[0] - pk[2])
             out.append("   " + d)
     if not st:
         out.append("Sin datos en este tramo.")
@@ -134,12 +154,13 @@ def build(title, rows, chans, baby, ext, th, off, sil=(), active=None, missing=(
 
 # ---------------------------------------------------------------- tarjeta
 
-def _rows(store, frm, to, n_ble, n_rtd):
+def _rows(store, frm, to, n_ble, n_rtd, hpos=None):
+    """→ (ts, T de BLE + RTD, HR de la cuna o None). hpos: posición BLE de la cuna."""
     from storage import record
 
     for r in store.iter_range(frm, to - 1):
-        ts, tb, _hb, tr = record.unpack(r, n_ble, n_rtd)
-        yield ts, tb + tr
+        ts, tb, hb, tr = record.unpack(r, n_ble, n_rtd)
+        yield ts, tb + tr, hb[hpos] if hpos is not None else None
 
 
 def text(store, ble, rtd, th, end_ts, test=False, sens=None):
@@ -167,13 +188,17 @@ def text(store, ble, rtd, th, end_ts, test=False, sens=None):
     e = engine.state()
     active = (e["since"], int(e["peak"] * 100)) if e["on"] and not test else None
     seen = set()
+    hpos = None
+    for i, ch in enumerate(ble):
+        if ch.id == config.BABY_ID:
+            hpos = i
 
     def rows():
-        for ts, v in _rows(store, frm, to, len(ble), len(rtd)):
+        for ts, v, h in _rows(store, frm, to, len(ble), len(rtd), hpos):
             for _i, _n, pos, _a, _b in chans:
                 if v[pos] is not None:
                     seen.add(pos)
-            yield ts, v
+            yield ts, v, h
 
     out = build(head(kind, frm, to, off, test), rows(), chans, config.BABY_ID,
                 config.EXTERIOR_ID, th, off, sil, active, (), low, config.AGG_WINDOW_S)

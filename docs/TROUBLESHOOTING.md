@@ -508,6 +508,18 @@ lecturas **no cuentan como saltos**: `jumps` queda en 0, sin `suspect`, y
 `jumps` 1–2 por sensor sin que hubiera salto real). Saltos frecuentes en una PT100 → revisar cableado/conector (R fuera de
 lo esperado); en un BLE → sensor junto a una fuente de calor o corriente de aire.
 
+**BLE con «T conf n/3» (antes «T -») en la línea de estado tras un reinicio.** El
+sensor no tiene referencia y espera 3 lecturas coherentes; la humedad sí se
+muestra porque no pasa por el detector de saltos. Mientras dura (1–2 min, más con
+RSSI bajo), `/api/latest` da la T en `null` con `"confirming": true` y esas muestras
+no entran al promedio de 5 min; el registro solo queda sin T si **toda** la
+ventana estuvo así, y entonces tampoco va a Sheets ni al motor de alertas. Pasaba
+tras los reinicios del modo envío cuando el último registro no traía la T del BLE
+(arranque sin hora, BLE pausado por `tlstest`). Desde 0.8.3 cada reinicio
+planeado deja en la RTC (clave `bt`) el último valor aceptado de cada BLE, y al
+volver el sensor arranca «(precargado)». Tras un corte de energía la RTC se borra
+y sigue habiendo esos 1–2 min: es normal.
+
 ## Caída sin USB: LED fijo, sin WiFi, el WDT no la recupera (hasta 0.5.5)
 
 Causa: sin el adaptador USB-serial alimentado, RX0 (GPIO3) queda flotando y
