@@ -152,6 +152,34 @@ def _preflight(route):
     return route, None, note
 
 
+def _summary(route):
+    """--summary (0.8.0): deja en la cola un resumen [PRUEBA] de las últimas 15 h;
+    el primer envío de la prueba lo manda (aunque TG_ENABLED sea False).
+    → motivo para no empezar, o None."""
+    if route not in ("tg", "all"):
+        return "--summary necesita --path tg o all"
+    from core.lazy import unload
+    from sync import tg
+
+    if tg.creds() is None:
+        return "--summary necesita TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID en secrets.py"
+    from alerts import summary
+    from core import timeutil
+    from core.aggregate import layout
+    from web import api
+
+    try:
+        ble, rtd = layout(api.channels)
+        state["summary"] = summary.queue(api.store, ble, rtd, api.table, api.th,
+                                         timeutil.now_unix(), test=True) or "ya en cola"
+        print("[tlstest] resumen de prueba en la cola: %s" % state["summary"])
+    except Exception as e:  # noqa: BLE001
+        return "no se pudo armar el resumen: %r" % e
+    finally:
+        unload("alerts.summary")
+    return None
+
+
 def _idf_ok(st):
     return (_ge(st, "idf_free_min", TLS_IDF_MIN) and _ge(st, "idf_largest_min", TLS_BIG_MIN)
             and _ge(st, "idf_pre_hs_min", config.SYNC_LIVE_PRE_HS_MIN)
@@ -179,7 +207,7 @@ def _note(st, r):
         st["last_fail"] = f
 
 
-async def run(n=N, route=None, gate=False):
+async def run(n=N, route=None, gate=False, summary=False):
     global running, state
     if running:
         return
@@ -211,11 +239,13 @@ async def run(n=N, route=None, gate=False):
              "ms_max": 0, "ms_sum": 0, "http_served": 0, "http_held": 0, "growths": 0,
              "http_dropped": 0, "http_lost": 0, "abort": None, "note": None,
              "quiet": {"web_503": config.TLS_WEB_HOLD, "ble_pause": config.TLS_PAUSE_BLE},
-             "try": []}
+             "try": [], "summary": None, "tg": None}
     served0, held0, grow0 = server.served, server.held, health.growths
     drop0, lost0 = server.dropped, server.hold_lost
     route, why, state["note"] = _preflight(route)
     state["route"] = route
+    if summary and not why:
+        why = _summary(route)
     log.info("tls", "tlstest: %d envíos en vivo de prueba (%s%s), ESP-IDF libre %d B,"
              " bloque %d B, montón %d B", n, route or "auto", ", gate" if gate else "", f0, b0,
              cap0)
@@ -230,7 +260,10 @@ async def run(n=N, route=None, gate=False):
         for i in range(n):
             health.risk("tlstest:%d" % i)
             r = {}
-            await live._send(api.store, r, gate=gate, dry=True, route=route)   # = en vivo
+            await live._send(api.store, r, gate=gate, dry=True, route=route,  # = en vivo
+                             tg="test" if summary else False)
+            if r.get("tg"):
+                state["tg"] = r["tg"]    # el resumen de prueba (sale en el primero)
             gc.collect()
             health.watch()
             st = state
@@ -301,6 +334,12 @@ async def run(n=N, route=None, gate=False):
         st["running"] = False
         st["ms_avg"] = st["ms_sum"] // st["done"] if st["done"] else None
         st["pass"] = _pass(st, n)
+        if summary:                      # 0.8.0: y el resumen de prueba llegó (HTTP 200)
+            t = st["tg"] or {}
+            st["summary_ok"] = bool(t.get("sent")) and not t.get("error")
+            st["pass"] = st["pass"] and st["summary_ok"]
+            print("[tlstest] resumen de prueba: %s" % (
+                "ENVIADO" if st["summary_ok"] else "NO SALIÓ (%s)" % (t.get("error") or "-")))
         st["idf_ok"] = _idf_ok(st)
         st["live_pct"] = st["ok"] * 100 // st["done"] if st["done"] else None
         st["criterion"] = ("%s, margen vivo de Python >= %d B"
@@ -323,7 +362,8 @@ async def run(n=N, route=None, gate=False):
         state = None                     # el resultado queda en /tlstest.json
         from core.lazy import unload
 
-        for m in ("sync.tlstest", "sync.live", "sync.post", "sync.conn", "sync.payload",
+        for m in ("sync.tlstest", "sync.live", "sync.post", "sync.tg", "alerts.outbox",
+                  "sync.conn", "sync.payload",
                   "sync.httpresp",
                   "sync.tlsctx", "sync.memwatch", "sync.quiet"):
             unload(m)

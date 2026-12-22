@@ -58,6 +58,7 @@ class TestLive(unittest.TestCase):
         trigger.live_fails, trigger.live_busy, trigger.live_last = 0, False, None
         self.results = []
         self.calls = []
+        self.tg_calls = []
         p = sys.modules.get("sync.post")      # otro test puede tener este módulo
         if p is not None:
             self.addCleanup(setattr, p, "send", p.send)
@@ -75,14 +76,22 @@ class TestLive(unittest.TestCase):
             res.pop("error", None)
             res["aborted"] = aborted
 
-        async def fake_send(store, dry, quiet=None, watch=None, gate=False, route=None):
+        async def fake_send(store, dry, quiet=None, watch=None, gate=False, route=None,
+                            tg=False, tg_only=False, tg_until=None):
             self.calls.append((store, dry, quiet is not None, watch is not None, gate))
+            self.tg_calls.append((tg, tg_only))
             return dict(res)
         post.send = fake_send
         live = importlib.import_module("sync.live")
         live._save = self.results.append
         asyncio.run(live.run(reason, agg, store="S"))
         return trigger.live_last
+
+    def test_urgent_only_telegram(self):
+        self.run_live(True, reason="urgent")
+        self.assertEqual(self.tg_calls, [(True, True)])
+        self.run_live(True)
+        self.assertEqual(self.tg_calls[-1], (True, False))
 
     def test_ok_result_fields(self):
         r = self.run_live(True)

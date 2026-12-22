@@ -301,3 +301,20 @@ del primer fallo) y `ca_fail`; `route` acepta `ca`. Con
 `SYNC_DRY_RUN = False`, un paso del modo envío por reinicio es `apps_script` con
 `post` = el mismo resultado.
 
+Desde 0.8.0 (fase 5), `/api/status` → `alerts` lleva:
+
+- `enabled` (`TG_ENABLED`);
+- `on` (alerta activa), `told` (el usuario ya lo sabe), `since`, `peak`, `peak_ts`;
+- `last_alert` (último aviso, para el cooldown) y `queued` (avisos encolados en este
+  arranque);
+- `quiet` (`[22, 6]`), `summary_at` (`[7, 21]`), `silenced` (eventos esperando el
+  resumen de las 7:00);
+- `outbox`: los mensajes en cola, como `"<ts>_<tipo>"`. El tipo es `a` alerta,
+  `b` «ya bajó», `r` resumen o `p` prueba.
+
+`sync.live` y los pasos del modo envío añaden `tg`: `sent`, `left` y `error`. Los
+saltos a Telegram aparecen en `hops` como `tg:a`, `tg:b`, `tg:r` o `tg:p`. En
+`tlstest`, `summary` es el mensaje de prueba encolado, `tg` el resultado y
+`summary_ok` dice si llegó; con `--summary`, `pass` lo exige. **`/api/latest` no
+cambia.**
+

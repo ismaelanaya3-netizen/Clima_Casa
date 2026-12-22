@@ -1,0 +1,180 @@
+# summary.py — Textos de Telegram (fase 5, 0.8.0): alerta, «ya bajó» y el
+# resumen de las 7:00 (noche QUIET_START_H–QUIET_END_H) y de las 21:00 (día
+# QUIET_END_H–21:00). Lógica pura: build() recibe las filas ya leídas y corre
+# igual en CPython (pruebas). queue() es el lado de la tarjeta: lee el
+# almacenamiento registro a registro (iter_range: nunca un día entero en RAM) y
+# deja el texto en la cola (alerts.outbox). Se importa solo para armar un texto
+# y se descarga después.
+import config
+from core import timeutil
+
+DAYS = ("lun", "mar", "mié", "jue", "vie", "sáb", "dom")
+
+
+def c(c100, sign=False):
+    """2784 → "27,8" (con sign: "+27,8")."""
+    t = (abs(c100) + 5) // 10           # décimas, redondeo hacia arriba en ,05 (sin float)
+    neg = c100 < 0 and t
+    return ("-" if neg else ("+" if sign else "")) + "%d,%d" % (t // 10, t % 10)
+
+
+def hhmm(ts, off):
+    return "%02d:%02d" % timeutil.civil(ts, off)[3:5]
+
+
+def _dur(s):
+    h, m = s // 3600, (s % 3600) // 60
+    return "%d h %02d min" % (h, m) if h else "%d min" % m
+
+
+def alert_text(t, since, ts, ext, th, off):
+    s = "🔥 Cuna muy caliente: %s °C\n≥ %s °C desde las %s (%s)." % (
+        c(t), c(round(th["alert_t_on"] * 100)), hhmm(since, off), _dur(ts - since))
+    if ext is not None:
+        s += " Exterior: %s °C." % c(ext)
+    return s
+
+
+def down_text(t, peak, peak_ts, since, th, off):
+    return "✅ La cuna ya bajó: %s °C (< %s °C).\nPico %s °C a las %s; caliente desde las %s." % (
+        c(t), c(round(th["alert_t_off"] * 100)), c(peak), hhmm(peak_ts, off), hhmm(since, off))
+
+
+def bounds(end_ts, off):
+    """end_ts: instante de las 7:00 o de las 21:00 locales. → (tipo, desde, hasta
+    exclusivo): 7:00 → noche QUIET_START_H–QUIET_END_H; si no → día QUIET_END_H–end."""
+    h = timeutil.civil(end_ts, off)[3]
+    if h == config.SUMMARY_AT_H[0]:
+        return ("noche", end_ts - ((h - config.QUIET_START_H) % 24) * 3600,
+                end_ts - ((h - config.QUIET_END_H) % 24) * 3600)
+    return "día", end_ts - ((h - config.QUIET_END_H) % 24) * 3600, end_ts
+
+
+def head(kind, frm, to, off, test=False):
+    y, mo, d = timeutil.civil(to - 1, off)[:3]
+    wd = DAYS[timeutil.weekday(to - 1, off)]
+    icon = {"noche": "🌙 Noche", "día": "☀️ Día"}.get(kind, "🧪 [PRUEBA] Últimas %d h" % (
+        (to - frm) // 3600))
+    return "%s %s–%s · %s %d/%02d" % (icon, hhmm(frm, off), hhmm(to, off), wd, d, mo)
+
+
+def build(title, rows, chans, baby, ext, th, off, sil=(), active=None, missing=(),
+          low_bat=(), window_s=300):
+    """rows: (ts, [T c100 | None, …]) en el orden de pos. chans: [(id, nombre, pos,
+    t_min, t_max)] (rango plausible en °C, o None). baby/ext: id de la cuna y del
+    exterior. sil: [[tipo "a"|"b", ts, t]]. active: (desde, pico c100) o None."""
+    st = {}
+    on = int(round(th["alert_t_on"] * 100))
+    hot = 0
+    pk = None                           # (T, ts, exterior en ese registro)
+    bpos = epos = None
+    for cid, _n, pos, lo, hi in chans:
+        if cid == baby:
+            bpos = pos
+        if cid == ext:
+            epos = pos
+    for ts, v in rows:
+        for cid, _n, pos, lo, hi in chans:
+            t = v[pos]
+            if t is None or (lo is not None and not lo * 100 <= t <= hi * 100):
+                v[pos] = None
+                continue
+            s = st.get(pos)
+            if s is None:
+                st[pos] = [1, t, t, t]
+            else:
+                s[0] += 1
+                s[1] += t
+                if t < s[2]:
+                    s[2] = t
+                if t > s[3]:
+                    s[3] = t
+        t = v[bpos] if bpos is not None else None
+        if t is not None:
+            if t >= on:
+                hot += 1
+            if pk is None or t > pk[0]:
+                pk = (t, ts, v[epos] if epos is not None else None)
+    out = [title]
+    for cid, name, pos, _lo, _hi in chans:
+        s = st.get(pos)
+        if s is None:
+            continue
+        avg = (2 * s[1] + s[0]) // (2 * s[0])          # redondeo hacia arriba en ,5
+        line = "%s%s: %s–%s °C · prom %s" % ("👶 " if cid == baby else "", name, c(s[2]),
+                                             c(s[3]), c(avg))
+        out.append(line)
+        if cid == baby and pk is not None:
+            d = "≥ %s °C: %s · pico %s a las %s" % (c(on), _dur(hot * window_s), c(pk[0]),
+                                                     hhmm(pk[1], off))
+            if pk[2] is not None:
+                d += " (%s vs exterior)" % c(pk[0] - pk[2], True)
+            out.append("   " + d)
+    if not st:
+        out.append("Sin datos en este tramo.")
+    if sil:
+        out.append("🔕 Silenciadas: " + "; ".join(
+            "%s %s (%s °C)" % ("alerta" if k == "a" else "ya bajó", hhmm(ts, off), c(t))
+            for k, ts, t in sil))
+    if active is not None:
+        out.append("⚠️ Alerta activa desde las %s (pico %s °C)" % (hhmm(active[0], off),
+                                                                 c(active[1])))
+    if missing:
+        out.append("⚠️ Sin datos: " + ", ".join(missing))
+    if low_bat:
+        out.append("🪫 Batería baja: " + ", ".join("%s %d %%" % x for x in low_bat))
+    return "\n".join(out)
+
+
+# ---------------------------------------------------------------- tarjeta
+
+def _rows(store, frm, to, n_ble, n_rtd):
+    from storage import record
+
+    for r in store.iter_range(frm, to - 1):
+        ts, tb, _hb, tr = record.unpack(r, n_ble, n_rtd)
+        yield ts, tb + tr
+
+
+def queue(store, ble, rtd, table, th, end_ts, test=False):
+    """Arma el resumen que termina en end_ts y lo deja en la cola. test: últimas
+    15 h con «[PRUEBA]» (no toca las silenciadas ni la alerta activa). ble, rtd:
+    los canales en el orden del registro (core.aggregate.layout)."""
+    from alerts import engine, outbox
+
+    off = config.TZ_OFFSET_S
+    if test:
+        kind, frm, to = "prueba", end_ts - 15 * 3600, end_ts
+    else:
+        kind, frm, to = bounds(end_ts, off)
+    chans, missing, low = [], [], []
+    for pos, ch in enumerate(ble + rtd):
+        if ch.kind == "ble" and ch.mac is None:
+            continue                    # sin sensor asignado
+        chans.append((ch.id, ch.name, pos, ch.t_min, ch.t_max))
+        if ch.kind == "ble" and table is not None:
+            s = table.get(ch.mac)
+            b = s.battery if s is not None else None
+            if b is not None and b < th["bat_low"]:
+                low.append((ch.name, b))
+    sil = engine.silenced(clear=not test)
+    e = engine.state()
+    active = (e["since"], int(e["peak"] * 100)) if e["on"] and not test else None
+    seen = set()
+
+    def rows():
+        for ts, v in _rows(store, frm, to, len(ble), len(rtd)):
+            for _i, _n, pos, _a, _b in chans:
+                if v[pos] is not None:
+                    seen.add(pos)
+            yield ts, v
+
+    title = head(kind, frm, to, off, test)
+    text = build(title, rows(), chans, config.BABY_ID, config.EXTERIOR_ID, th, off, sil,
+                 active, (), low, config.AGG_WINDOW_S)
+    missing = [n for _i, n, pos, _a, _b in chans if pos not in seen]
+    if missing:
+        text += "\n⚠️ Sin datos: " + ", ".join(missing)
+    if active is not None:
+        engine.mark_told()
+    return outbox.put(end_ts, "p" if test else "r", text)

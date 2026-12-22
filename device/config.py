@@ -7,7 +7,7 @@
 # Tarjeta: diseño propio (esquemático Soil_Dev_Ms.sch), ESP32-WROOM-32D.
 
 FW_NAME = "clima-casa"
-FW_VERSION = "0.7.9-mpy"
+FW_VERSION = "0.8.0-mpy"
 
 # ---------------------------------------------------------------------------
 # Pines
@@ -96,10 +96,10 @@ THRESHOLDS = {
     "adult_amber": 26.0,      # °C: demás tarjetas BLE (adultos) en ámbar desde aquí…
     "adult_red": 28.0,        # …y en rojo desde aquí. Las PT100 no llevan estado.
     "vent_margin": 0.5,       # °C: "¿Ventilar?" = sí si afuera está al menos esto más fresco
-    "alert_t_on": 27.0,       # °C: alerta de temperatura (fase 5)…
-    "alert_t_off": 26.5,      # …y se libera al bajar de aquí (histéresis)
-    "alert_min_s": 600,       # tiempo sobre el umbral antes de avisar
-    "alert_cooldown_s": 1800, # mínimo entre avisos
+    "alert_t_on": 30.0,       # °C: «cuna muy caliente» (canal BABY_ID, fase 5)…
+    "alert_t_off": 29.0,      # …se libera (y avisa «ya bajó») al bajar de aquí
+    "alert_min_s": 900,       # tiempo sostenido ≥ alert_t_on antes de avisar
+    "alert_cooldown_s": 7200, # mínimo entre dos avisos de alerta
     "stale_alert_s": 900,     # sensor sin datos → alerta
     "bat_low": 15,            # % batería baja (aviso una vez al día)
 }
@@ -263,3 +263,15 @@ SYNC_TEST_HOSTS = (         # (host, archivo de CA raíz en /certs sin .pem)
     ("api.telegram.org", "godaddy"),
 )
 SYNC_URGENT_MIN_S = 900     # alertas: como mucho un envío urgente cada 15 min
+
+# ---------------------------------------------------------------------------
+# Telegram (fase 5, 0.8.0): alertas y resúmenes. alerts/ arma los textos y los
+# deja en la cola /tg_out/; el envío horario (o uno urgente) los manda con el
+# mismo contexto TLS de Apps Script (gts + godaddy). No depende de SYNC_DRY_RUN.
+# ---------------------------------------------------------------------------
+TG_ENABLED = False          # True tras pasar «deploy.py tlstest --path tg --summary»
+QUIET_START_H = 22          # silencio (hora local): no se manda nada de 22:00…
+QUIET_END_H = 6             # …a 06:00; lo silenciado va en el resumen de las 7:00
+SUMMARY_AT_H = (7, 21)      # resúmenes: noche (22–06) a las 7:00, día (06–21) a las 21:00
+TG_PER_SEND = 3             # mensajes como mucho por envío (el resto, en el siguiente)
+TG_MIN_LEFT_S = 15          # modo envío por reinicio: sin Telegram si queda menos

@@ -10,8 +10,9 @@
 #   - cada config.SYNC_EVERY_S, justo DESPUÉS de guardar el registro que cierra
 #     la hora (así el reinicio no corta una ventana a medias);
 #   - urgente (alertas, fase 5): request_urgent(), como mucho uno cada
-#     config.SYNC_URGENT_MIN_S. La histéresis del umbral va en el evaluador de
-#     alertas (fase 5), para que un valor que oscila no dispare otra petición.
+#     config.SYNC_URGENT_MIN_S, y solo manda la cola de Telegram. La histéresis
+#     del umbral va en alerts/engine.py, para que un valor que oscila no dispare
+#     otra petición.
 #
 # 0.7.3: config.SYNC_MODE = "live" manda lo mismo SIN reiniciar (sync/live.py),
 # con respaldo por reinicio tras config.SYNC_LIVE_FAILS_MAX fallos seguidos.
@@ -88,8 +89,9 @@ def after_record(rec_ts, agg=None):
     return _send("hourly", agg)
 
 
-def request_urgent(now_ts):
-    """Envío inmediato (alertas). False si el límite de frecuencia lo impide."""
+def request_urgent(now_ts, agg=None):
+    """Envío inmediato (alertas, fase 5): solo la cola de Telegram. False si el
+    límite de frecuencia lo impide (el mensaje sale en el envío horario)."""
     if paused or not config.SYNC_ENABLED:
         return False
     try:
@@ -99,7 +101,7 @@ def request_urgent(now_ts):
     if lu and now_ts - lu < config.SYNC_URGENT_MIN_S:
         log.info("sync", "envío urgente omitido: el anterior fue hace %d s", now_ts - lu)
         return False
-    return _send("urgent", lu=now_ts)
+    return _send("urgent", agg, lu=now_ts)
 
 
 def request_manual():

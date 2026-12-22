@@ -19,7 +19,10 @@
 # /sync_last.json y el arranque normal lo resume por serial y en /api/status.
 # Con SYNC_DRY_RUN = False (0.7.3) manda un lote a Apps Script con sync/post.py
 # (el mismo protocolo que el envío en vivo) y mueve el cursor; es también el
-# respaldo del envío en vivo (sr=live_fallback). Telegram llega en la fase 5.
+# respaldo del envío en vivo (sr=live_fallback).
+# Telegram (0.8.0): la cola de alerts/outbox sale tras Apps Script con el mismo
+# contexto (o sola con SYNC_DRY_RUN y en el envío urgente, sr=urgent), solo si
+# quedan al menos config.TG_MIN_LEFT_S del tope.
 import gc
 import time
 
@@ -173,25 +176,36 @@ def _pending():
     return cur, st.count_after(cur)
 
 
-def post_batch(budget_ms):
-    """Envío real (SYNC_DRY_RUN = False): un lote a Apps Script con sync/post.py."""
+def _tg_until():
+    """ticks_ms límite para EMPEZAR un mensaje de Telegram."""
+    return time.ticks_add(_t0, (config.SYNC_MAX_S - config.TG_MIN_LEFT_S) * 1000)
+
+
+def post_batch(budget_ms, tg_only=False):
+    """Envío real (SYNC_DRY_RUN = False): un lote a Apps Script con sync/post.py,
+    y la cola de Telegram detrás. tg_only: solo Telegram (urgente o en seco)."""
     import asyncio
 
     from sync import post
 
-    r = {"host": "apps_script"}
+    r = {"host": "telegram" if tg_only else "apps_script"}
     left = (budget_ms - _elapsed()) // 1000
     if left < 5:
         r.update(ok=False, detail="sin tiempo")
         return r
     r.update(_mem())
     try:
-        p = asyncio.run(asyncio.wait_for(post.send(_store(), False), left))
+        p = asyncio.run(asyncio.wait_for(post.send(_store(), False, tg=True, tg_only=tg_only,
+                                                   tg_until=_tg_until()), left))
     except Exception as e:  # noqa: BLE001 — timeout
         p = {"ok": False, "error": repr(e)[:80]}
     r["ok"] = bool(p.get("ok"))
     r["ms"] = p.get("ms")
-    r["detail"] = p.get("error") or "%s filas, %s B" % (p.get("rows"), p.get("bytes"))
+    t = p.get("tg") or {}
+    r["detail"] = p.get("error") or ("%s filas, %s B" % (p.get("rows"), p.get("bytes")) + (
+        "; Telegram %s enviados, %s en cola%s" % (t.get("sent"), t.get("left"),
+                                                  " (%s)" % t["error"] if t.get("error") else "")
+        if t else ""))
     r["post"] = p
     r["idf_min_after"] = _mem()["idf_min_free"]
     return r
@@ -229,8 +243,20 @@ def run():
         res["cursor"], res["pending"] = _pending()
         _say("pendientes: %d registros", res["pending"])
         budget = (config.SYNC_MAX_S - config.SYNC_TLS_TIMEOUT_S - 5) * 1000
-        hosts = config.SYNC_TEST_HOSTS if config.SYNC_DRY_RUN else ()
-        if not config.SYNC_DRY_RUN:
+        urgent = res["reason"] == "urgent"
+        hosts = config.SYNC_TEST_HOSTS if config.SYNC_DRY_RUN and not urgent else ()
+        if urgent or config.SYNC_DRY_RUN:
+            from sync import tg
+
+            tg_any = tg.wanted(("a", "b", "r"))
+            tg = None
+            if tg_any:
+                hosts = ()                 # en seco: Telegram en vez de las pruebas HEAD
+                rtcstate.update(risk="sync:tg")
+                r = post_batch((config.SYNC_MAX_S - 5) * 1000, tg_only=True)
+                res["steps"].append(r)
+                _say("Telegram %s | %s", "OK" if r["ok"] else "FALLÓ", r["detail"][:60])
+        elif not config.SYNC_DRY_RUN:
             rtcstate.update(risk="sync:post")
             r = post_batch((config.SYNC_MAX_S - 5) * 1000)
             res["steps"].append(r)

@@ -148,6 +148,19 @@ def _status_items():
                    "last": trigger.last, "live": live, "live_busy": trigger.live_busy,
                    "live_fails": trigger.live_fails}
     live = None
+    from alerts import engine
+
+    a = engine.state()
+    a.update(enabled=config.TG_ENABLED, quiet=[config.QUIET_START_H, config.QUIET_END_H],
+             summary_at=list(config.SUMMARY_AT_H), silenced=len(engine.silenced()))
+    try:
+        from alerts import outbox
+
+        a["outbox"] = outbox.pending()
+    finally:
+        unload("alerts.outbox")
+    yield "alerts", a                  # fase 5 (0.8.0)
+    a = None
     import sys
 
     t = sys.modules.get("sync.tlstest")    # no se carga solo para /api/status

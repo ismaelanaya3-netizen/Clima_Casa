@@ -169,6 +169,42 @@ modo envío por reinicio y se anotan `errors`, `idf_free_min`, `idf_largest_min`
 `gc_free_min` y `growths`. El commit C deja además el reinicio como respaldo: si
 el envío en vivo falla dos veces seguidas, esa hora se envía por reinicio.
 
+### 0.8.0: alertas de Telegram (fase 5)
+
+Módulos nuevos, congelados con `package("alerts")`:
+
+- `alerts/engine.py`: residente, ~1 KB. Recibe la muestra de la cuna cada 30 s y
+  guarda su estado en la RTC (clave `al`).
+- `alerts/summary.py`: bajo demanda. Arma el resumen leyendo el almacenamiento
+  registro a registro.
+- `alerts/outbox.py`: bajo demanda. La cola en flash, `/tg_out/`.
+- `sync/tg.py`: bajo demanda. `sendMessage` con el texto leído del archivo en
+  trozos de 128 B por el búfer fijo de 384 B, sin cargar el mensaje entero.
+
+En un envío con cola, el contexto TLS se crea una sola vez con gts + godaddy, y
+Telegram va después de Apps Script. Cada mensaje es un salto, con su handshake y
+el gate de siempre.
+
+Después de flashear:
+
+```powershell
+python tools/firmware.py build
+python tools/deploy.py firmware
+python tools/deploy.py
+python tools/deploy.py tlstest --path tg --summary
+```
+
+El último paso manda el resumen de prueba aunque `TG_ENABLED = False`. Si llegó
+bien, pon `TG_ENABLED = True` y vuelve a correr `deploy.py`.
+
+**Umbrales:** `/config.json` pisa los valores de `config.py`. Si `/api/channels` →
+`thresholds` muestra todavía `alert_t_on` 27, `alert_t_off` 26,5, `alert_min_s`
+600 y `alert_cooldown_s` 1800, fíjalos:
+
+```bash
+curl -X POST http://<ip>/api/config -H "Authorization: Bearer <API_TOKEN>" -d '{"thresholds": {"alert_t_on": 30.0, "alert_t_off": 29.0, "alert_min_s": 900, "alert_cooldown_s": 7200}}'
+```
+
 ### Medición de Python en 0.7.3 y envío en vivo (commit C)
 
 Con 0.7.2 `tlstest` pasó 20/20 sin pánico (ESP-IDF mínimo 15 780 B sin carga y

@@ -15,6 +15,7 @@ import asyncio
 import gc
 
 import config
+from alerts import engine
 from ble import scanner
 from core import aggregate, clock, timeutil
 from core.channels import format_mac
@@ -64,8 +65,51 @@ def _status_line(channels, table):
                  (now - s.last_rx_ms) // 1000, " (precargado)" if s.seeded else "")
 
 
+def _index(chs, cid):
+    for i, c in enumerate(chs):
+        if c.id == cid:
+            return i
+    return None
+
+
+def _alert(ts, ble, bi, ei, t_ble, t_rtd, agg):
+    """Fase 5: la muestra de la cuna (dentro del rango plausible) al evaluador."""
+    from web import api
+
+    t = t_ble[bi]
+    c = ble[bi]
+    if t is not None and c.t_min is not None and not c.t_min * 100 <= t <= c.t_max * 100:
+        t = None                       # fuera de rango: no dispara alertas
+    try:
+        engine.feed(ts, t, api.th, t_rtd[ei] if ei is not None else None, agg)
+    except Exception as e:  # noqa: BLE001 — una alerta nunca tumba el registro
+        log.error("alerts", "evaluador: %r", e)
+
+
+def _summary(end_ts, ble, rtd_chs, table, store):
+    """A las SUMMARY_AT_H locales en punto: el resumen a la cola de Telegram."""
+    cv = timeutil.civil(end_ts, config.TZ_OFFSET_S)
+    if not config.TG_ENABLED or cv[4] or cv[3] not in config.SUMMARY_AT_H:
+        return
+    from web import api
+
+    try:
+        from alerts import summary
+
+        summary.queue(store, ble, rtd_chs, table, api.th, end_ts)
+        log.info("alerts", "resumen de las %02d:00 en la cola de Telegram", cv[3])
+    except Exception as e:  # noqa: BLE001
+        log.error("alerts", "resumen: %r", e)
+    finally:
+        unload("alerts.summary")
+        unload("alerts.outbox")
+        gc.collect()
+
+
 async def _store_task(ble, rtd_chs, table, samples, store, agg):
     fresh_ms = config.AGG_FRESH_S * 1000
+    bi = _index(ble, config.BABY_ID)
+    ei = _index(rtd_chs, config.EXTERIOR_ID)
     while True:
         await asyncio.sleep(config.AGG_SAMPLE_S)
         ts = timeutil.now_unix()
@@ -73,17 +117,22 @@ async def _store_task(ble, rtd_chs, table, samples, store, agg):
             continue    # sin hora válida no se guarda nada
         t_ble, h_ble, t_rtd = aggregate.sample(ble, rtd_chs, table, samples, clock.ms(), fresh_ms)
         rec = agg.add(ts, t_ble, h_ble, t_rtd)
-        if rec is None:
-            continue
-        health.feed()
-        try:
-            store.append(rec)
-        except Exception as e:  # noqa: BLE001 — flash llena o dañada: se sigue en vivo
-            log.error("store", "no se pudo guardar: %r", e)
-            continue
-        finally:
+        if rec is not None:
             health.feed()
-        trigger.after_record(record.ts_of(rec), agg)
+            try:
+                store.append(rec)
+            except Exception as e:  # noqa: BLE001 — flash llena o dañada: se sigue en vivo
+                log.error("store", "no se pudo guardar: %r", e)
+                rec = None
+            finally:
+                health.feed()
+        if rec is not None:
+            _summary(record.ts_of(rec) + config.AGG_WINDOW_S, ble, rtd_chs, table, store)
+        # después de guardar: un envío urgente por reinicio no pierde el registro
+        if bi is not None:
+            _alert(ts, ble, bi, ei, t_ble, t_rtd, agg)
+        if rec is not None:
+            trigger.after_record(record.ts_of(rec), agg)
 
 
 def _mac_slot(channels, ble):

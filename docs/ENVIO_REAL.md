@@ -94,16 +94,14 @@ algo, la prueba no empieza y dice qué.
   `POST` a la URL `/exec`. Sigue el 302 y lee la respuesta. Con `"ok": true` mueve
   el cursor a `last_ts`. Si algo falla, el cursor no se mueve y se reintenta en el
   ciclo siguiente: Apps Script ignora los ts repetidos, así que no hay duplicados.
-- **Alertas por Telegram** con histéresis: temperatura del canal `BABY_ID` (27 °C / 26,5 °C,
-  10 min, 30 min entre avisos), sensor sin datos 15 min, batería baja (1 vez al día),
-  reinicio anómalo con el motivo.
+- **Alertas y resúmenes por Telegram** (0.8.0): ver la sección E.
 - Luego, en `config.py`: `SYNC_DRY_RUN = False`.
 
 Desde 0.7.3 el envío del lote a Apps Script ya está (`sync/post.py`): por reinicio
 (`SYNC_MODE = "reboot"`) o en vivo (`"live"`, ver [FIRMWARE.md](FIRMWARE.md)). Con
 `SYNC_DRY_RUN = True` el modo en vivo manda solo `{"token": …, "test": true}`: sirve
 para probar A (URL y token) sin escribir en la hoja. Las alertas por Telegram
-siguen pendientes.
+llegan en 0.8.0 (sección E).
 
 Formato del lote (lo que recibe `Code.gs`):
 
@@ -115,6 +113,63 @@ Formato del lote (lo que recibe `Code.gs`):
 
 Hoja resultante: una pestaña por mes local (`2026-12`), columnas `ts`, `fecha_utc`,
 `fecha_local` y `<canal>_t` / `<canal>_h`.
+
+## E. Telegram: alertas y resúmenes (0.8.0)
+
+**Alerta «cuna muy caliente»** (canal `BABY_ID`, umbrales en `config.THRESHOLDS`,
+editables con `POST /api/config`):
+
+| Regla | Valor por defecto |
+|---|---|
+| Se activa con T ≥ `alert_t_on` sostenida `alert_min_s` | 30,0 °C, 900 s (15 min) |
+| Se libera con T < `alert_t_off` y avisa «ya bajó» | 29,0 °C |
+| Mínimo entre dos avisos de alerta (`alert_cooldown_s`) | 7200 s (2 h) |
+| Silencio, hora local (`QUIET_START_H`–`QUIET_END_H`) | 22:00–06:00 |
+
+- Un dato fuera del rango plausible del canal no cuenta. Una muestra sin dato no
+  corta la cuenta de los 15 min; una por debajo de 30,0 °C sí.
+- Una alerta que se activa durante el cooldown queda activa **sin aviso**, y su
+  «ya bajó» tampoco se manda.
+- En el silencio no se manda nada. Lo que pasa en ese tramo (alertas y «ya bajó»)
+  queda en `/alerts.json` y sale en el resumen de las 7:00, no en mensajes sueltos
+  después. Una alerta que **sigue activa a las 06:00** no se avisa entonces: la
+  menciona solo el resumen de las 7:00, y desde ahí su «ya bajó» sí se manda.
+
+**Resúmenes**, junto al envío horario de esa hora:
+
+- 07:00 → la noche (22:00–06:00);
+- 21:00 → el día (06:00–21:00).
+
+Por cada canal con datos: mín–máx y promedio. En la cuna, además, el tiempo
+≥ `alert_t_on`, la hora del pico y la diferencia cuna − exterior en ese pico.
+También van las alertas silenciadas, la alerta activa, los sensores sin datos en
+el tramo y las baterías bajo `bat_low`.
+
+**Cómo sale:** los textos se arman en el modo normal y quedan en la cola `/tg_out/`
+(un archivo por mensaje). El envío horario los manda después de Apps Script, con el
+mismo contexto TLS (gts + godaddy), como mucho `TG_PER_SEND` (3) por envío. Con
+`SYNC_DRY_RUN = True` sale solo Telegram.
+
+Una alerta o un «ya bajó» pide además un **envío urgente** que solo manda la cola,
+como mucho uno cada `SYNC_URGENT_MIN_S` (15 min) y respetando el gate. En el modo
+por reinicio, Telegram se salta si quedan menos de `TG_MIN_LEFT_S` (15 s) del tope.
+
+Un mensaje se borra de la cola solo con HTTP 200. Si falla, se reintenta en el
+envío siguiente sin duplicarse, porque el nombre del archivo es la clave. Lo que
+lleva más de 2 días en la cola se descarta.
+
+**Activarlo:**
+
+1. Con `TG_ENABLED = False` (así viene la 0.8.0), manda un resumen de prueba de las
+   últimas 15 h:
+
+   ```bash
+   python tools/deploy.py tlstest --path tg --summary
+   ```
+
+   Llega «🧪 [PRUEBA] Últimas 15 h …» y la prueba dice `resumen de prueba: ENVIADO`.
+2. Si llegó bien y se lee bien en el celular: `TG_ENABLED = True` en `config.py` y
+   `python tools/deploy.py`.
 
 ## Cuotas y límites
 

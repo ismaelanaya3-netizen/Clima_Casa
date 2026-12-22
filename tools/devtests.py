@@ -39,12 +39,13 @@ MODS = BASE + ("config", "core.clock", "core.timeutil", "system.log", "system.rt
         "core.jump", "core.latest", "ble.bthome", "ble.sensors", "storage.record",
         "storage.store", "core.aggregate", "system.led", "system.wifi", "system.ntp",
         "sync.trigger", "rtd.pt100", "rtd.max31865", "rtd.manager", "web.jsonstream",
-        "ble.scanner", "web.query", "web.server", "web.watchdog", "web.api", "app")
+        "ble.scanner", "web.query", "web.server", "web.watchdog", "web.api", "alerts.engine",
+        "app")
 # Bajo demanda: se cargan al usarlos y se descargan (core.lazy) — no cuentan en reposo.
 LAZY = ("system.events", "system.bootinfo", "system.bootview", "core.settings", "core.history", "rtd.setup",
         "web.api_status", "appboot", "ble.capture", "sync.tlsctx", "sync.tlstest", "sync.runner",
         "system.degraded", "sync.quiet", "sync.memwatch", "sync.post", "sync.conn", "sync.payload", "sync.httpresp",
-        "sync.live")
+        "sync.live", "sync.tg", "alerts.summary", "alerts.outbox")
 gc.collect()
 base = gc.mem_alloc()
 print("MEMPROFILE inicio: vivo %d B, bloque idf %d B" % (base, big()))
@@ -151,12 +152,15 @@ def ca_line(i):
                 i["idf"], i["big"], i["gc_free"]))
 
 
-def order(path=None, gate=False):
-    """La orden tlstest con sus opciones (0.7.6): TOKEN_TLS + letras + "\r"."""
-    return TOKEN_TLS + (PATHS[path] if path else b"") + (b"g" if gate else b"") + b"\r"
+def order(path=None, gate=False, summary=False):
+    """La orden tlstest con sus opciones (0.7.6): TOKEN_TLS + letras + "\r".
+    summary (0.8.0): s = resumen [PRUEBA] de las últimas 15 h a Telegram."""
+    return (TOKEN_TLS + (PATHS[path] if path else b"") + (b"g" if gate else b"")
+            + (b"s" if summary else b"") + b"\r")
 
 
-def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=False):
+def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=False,
+            summary=False):
     load = None
     if load_url:
         load = Load(load_url)
@@ -174,7 +178,7 @@ def tlstest(port, open_serial, load_url=None, timeout_s=900, path=None, gate=Fal
     try:
         while time.time() - t0 < timeout_s and result is None:
             if not started and time.time() - last >= 0.5:
-                s.write(b"\r" + order(path, gate))
+                s.write(b"\r" + order(path, gate, summary))
                 last = time.time()
                 if time.time() - t0 > 20:
                     raise SystemExit("La tarjeta no respondió a la orden tlstest: ¿firmware"

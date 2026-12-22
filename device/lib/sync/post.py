@@ -172,15 +172,35 @@ def cas(tg=True):
 
 
 ROUTES = ("apps", "tg", "all", "head", "ca")
+TG_KINDS = ("a", "b", "r")              # la cola de siempre; "p" = prueba (tlstest)
 
 
-async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
+async def _flush(c, res, tgm, kinds, until):
+    """Telegram tras Apps Script (0.8.0): un fallo aquí no tumba el envío de
+    datos (queda en res["tg"] y la cola se reintenta en el siguiente)."""
+    try:
+        await tgm.flush(c, res, kinds, until)
+    except Abort:
+        raise
+    except Exception as e:  # noqa: BLE001
+        r = res.setdefault("tg", {})
+        r["error"] = repr(e)[:60]
+        if c.fail is not None:
+            r["fail"] = c.fail
+
+
+async def send(store, dry, quiet=None, watch=None, gate=False, route=None, tg=False,
+               tg_only=False, tg_until=None):
     """Un lote (o la prueba sin datos). → dict de resultado; nunca lanza.
     gate=True (envío en vivo): sin memoria para el handshake → res["aborted"].
     route (solo con dry; tlstest, 0.7.6): "apps" (POST de prueba + redirección,
     2 saltos), "tg" (Telegram, 1 salto, CA godaddy), "all" (los dos: 3 saltos y
     cambio de CA, como un envío con alerta), "head" (HEAD a SYNC_TEST_HOSTS).
-    None: "apps" si hay APPS_SCRIPT_URL, si no "head"."""
+    None: "apps" si hay APPS_SCRIPT_URL, si no "head".
+    tg (0.8.0): True = después, la cola de Telegram (si TG_ENABLED) con el mismo
+    contexto (gts + godaddy); "test" = solo los mensajes de prueba, aunque
+    TG_ENABLED sea False. tg_only: solo Telegram (envío urgente). tg_until:
+    ticks_ms límite para empezar un mensaje (modo por reinicio)."""
     t = time.ticks_ms()
     res = {"ok": False, "dry": dry, "rows": 0, "bytes": 0, "hops": []}
     verify = config.SYNC_TLS_VERIFY
@@ -193,6 +213,19 @@ async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
             return res
         if verify and not timeutil.now_unix():
             raise ValueError("sin hora válida")  # no se valida un certificado sin hora
+        want = tgm = None
+        kinds = ("p",) if tg == "test" else TG_KINDS
+        if tg or tg_only:
+            from sync import tg as tgm
+
+            want = tgm.wanted(kinds, tg == "test")
+        if tg_only:                      # envío urgente: solo Telegram
+            res["mode"] = "tg"
+            if want:
+                await _ctx(c, config.SYNC_TG_CA, verify)
+                await _flush(c, res, tgm, kinds, tg_until)
+            res["ok"] = "error" not in (res.get("tg") or {})
+            return res
         if route is not None and (not dry or route not in ROUTES):
             raise ValueError("ruta %s (solo en prueba)" % route)
         url, tok = _url()
@@ -206,19 +239,23 @@ async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
             res["mode"] = "test" if route == "apps" else route
             if route == "head":          # sin Apps Script: solo prueba TLS
                 # UN contexto con todas las CA (0.7.7): sin crear otro a mitad
-                await _ctx(c, cas(False), verify)
+                await _ctx(c, cas(bool(want)), verify)
                 for host, _ca in config.SYNC_TEST_HOSTS:
                     st, _r, sent, ms = await hop(c, host, "HEAD", "/")
                     _hop_res(c, res, host, st, sent, ms)
             if route in ("apps", "all"):
                 # uno para el POST y su redirección; con "all", también Telegram
-                await _ctx(c, CA if route == "apps" else (CA, config.SYNC_TG_CA), verify)
+                await _ctx(c, CA if route == "apps" and not want else (CA, config.SYNC_TG_CA),
+                           verify)
                 await _test(c, url, tok, res)
             if route in ("tg", "all"):
                 await _tg(c, verify, res)
+            if want:
+                await _flush(c, res, tgm, kinds, tg_until)
             res["ok"] = True
             return res
-        await _ctx(c, CA, verify)        # uno para el POST y su redirección
+        # uno para el POST y su redirección (y Telegram si hay cola: 0.8.0)
+        await _ctx(c, (CA, config.SYNC_TG_CA) if want else CA, verify)
         res["mode"] = "data"
         from sync.payload import cols, head, row, scan
 
@@ -227,7 +264,9 @@ async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
         n, size, last = scan(store, cur, config.SYNC_LIVE_BATCH, n_ble, n_rtd)
         res["cursor"], res["rows"] = cur, n
         if not n:
-            res["ok"] = True             # nada pendiente: sin conexión
+            res["ok"] = True             # nada pendiente: sin conexión a Apps Script
+            if want:
+                await _flush(c, res, tgm, kinds, tg_until)
             return res
         hd = head(tok, names)
         length = len(hd.encode()) + size + 2
@@ -253,6 +292,8 @@ async def send(store, dry, quiet=None, watch=None, gate=False, route=None):
             store.set_cursor(last)
             res["ok"] = True
             res["last_ts"] = last
+        if want:
+            await _flush(c, res, tgm, kinds, tg_until)
     except Abort as e:
         res["aborted"] = str(e)          # no es un error: no se intentó (gate)
     except Exception as e:  # noqa: BLE001 — OSError(12) sin memoria, ValueError, timeout…

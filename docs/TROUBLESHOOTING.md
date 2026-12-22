@@ -426,6 +426,18 @@ dashboard cerrado. Llenado = plano después de ~20 min; fuga = sigue subiendo.
 | `sync_err` con `WiFi sin conexión` | El WiFi no conectó en `SYNC_WIFI_TIMEOUT_S` (15 s) |
 | Nunca corre cada hora | `SYNC_ENABLED = False` (por defecto), sin hora válida (no se guardan registros) o WiFi caído en el momento del registro de las :55 |
 
+### Telegram: alertas y resúmenes (0.8.0)
+
+| Síntoma | Causa y solución |
+|---|---|
+| No llega nada y `alerts.outbox` está vacío | `TG_ENABLED = False` (el valor de 0.8.0): nada se encola. Probar con `deploy.py tlstest --path tg --summary` |
+| `tlstest --summary` no empieza: «necesita TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID» | Faltan en `secrets.py`, o siguen los de la plantilla. `tools/check_services.py --chat-id` da el chat. Después, `deploy.py` |
+| `alerts.outbox` crece y `sync.live.tg.error` = `HTTP 400 …` | Telegram rechaza el mensaje: casi siempre un `TELEGRAM_CHAT_ID` malo, o el bot no tiene chat contigo (escríbele «hola»). `HTTP 401` = token malo. Lo que lleva más de 2 días se descarta solo |
+| `tg.error` = `sin tiempo` (modo por reinicio) | Quedaban menos de `TG_MIN_LEFT_S` del tope de 60 s: sale en el envío siguiente |
+| Se activó la alerta y no llegó el aviso | Mirar `alerts`: `told` = `false` con `on` = `true` significa silencio (22–06; va en el resumen de las 7:00) o cooldown (`last_alert` hace menos de 2 h). Si `told` = `true`, el aviso está en `outbox` esperando el envío urgente (uno cada 15 min) o el horario |
+| Los umbrales no son los de `config.py` | `/config.json` los pisa: `POST /api/config` con los nuevos (ver [FIRMWARE.md](FIRMWARE.md#080-alertas-de-telegram-fase-5)) |
+| Llega el resumen pero falta un canal | Solo salen los canales con datos en el tramo. Los que tienen MAC o PT100 y no tuvieron ningún registro aparecen en «⚠️ Sin datos» |
+
 ### Prueba de TLS en vivo (`deploy.py tlstest`, desde 0.6.0)
 
 Decide si el envío puede hacerse **sin el reinicio horario** (commit C): con la

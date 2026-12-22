@@ -33,6 +33,7 @@ Uso (desde la raíz del repo):
   python tools/deploy.py sync         un envío ahora (SYNC_MODE: en vivo o reinicio)
                                       y abre el monitor serial para ver el resultado
   python tools/deploy.py tlstest [--load http://192.168.1.6] [--path apps|tg|all|head|ca] [--gate]
+                                 [--summary]   (0.8.0: con --path tg, resumen de prueba al chat)
                                       prueba de TLS en vivo SIN reiniciar (20 HTTPS
                                       con WiFi+BLE+web); --load simula el dashboard
                                       (ver tools/devtests.py)
@@ -330,6 +331,9 @@ def main():
                     " ca = solo cargar las CA, sin red)")
     ap.add_argument("--gate", action="store_true", help="tlstest: con el gate del envío en"
                     " vivo (cuenta cuántos envíos irían al modo por reinicio)")
+    ap.add_argument("--summary", action="store_true", help="tlstest (0.8.0, con --path tg o"
+                    " all): manda al chat un resumen [PRUEBA] de las últimas 15 h, aunque"
+                    " TG_ENABLED sea False")
     a = ap.parse_args()
 
     import importlib.util
@@ -379,7 +383,8 @@ def main():
         devtests.memprofile(a.port, enter_safe, leave_safe, mpremote)
     elif a.action == "tlstest":
         import devtests
-        ok = devtests.tlstest(a.port, open_serial, a.load, path=a.path, gate=a.gate)
+        ok = devtests.tlstest(a.port, open_serial, a.load, path=a.path, gate=a.gate,
+                              summary=a.summary)
         if not a.load:
             print("    (para el peor caso: repetir con --load http://<ip> o con el dashboard"
                   " abierto)")

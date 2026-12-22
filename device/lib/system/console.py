@@ -14,7 +14,8 @@
 #   TOKEN_TLS  → prueba de TLS en vivo sin reiniciar (sync/tlstest.py). Desde
 #                0.7.6 puede seguirle hasta 8 letras de opciones, hasta "\r",
 #                "\n" o "#": a (Apps Script), t (Telegram), b (los dos), h (HEAD
-#                a SYNC_TEST_HOSTS), g (con gate). Sin letras: como antes.
+#                a SYNC_TEST_HOSTS), g (con gate), s (resumen de prueba a
+#                Telegram, 0.8.0). Sin letras: como antes.
 # 0.7.4: al aceptar una orden imprime "[console] orden <x> aceptada" (deploy.py
 # deja de repetirla al verla). Las repeticiones de sync/tls mientras hay un envío
 # en vivo o tlstest en curso, o durante ORDER_COOLDOWN_MS, se ignoran: solo suman
@@ -141,7 +142,9 @@ def act(what):
 
         from sync import tlstest
         route, gate = tls_opts(matcher.tls_args)
-        asyncio.create_task(tlstest.run(route=route, gate=gate))
+        # s (0.8.0): además, un resumen [PRUEBA] de las últimas 15 h a Telegram
+        asyncio.create_task(tlstest.run(route=route, gate=gate,
+                                        summary=115 in matcher.tls_args))
         return
     event("uart_" + what, "orden de tools/deploy.py")
     if what == "safe":

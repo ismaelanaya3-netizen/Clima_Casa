@@ -59,7 +59,7 @@ def ca_line(i):
                 i["idf"], i["big"], i["gc_free"]))
 
 
-async def _send(store, res, gate=True, dry=None, route=None):
+async def _send(store, res, gate=True, dry=None, route=None, tg=True, tg_only=False):
     """El camino del envío en vivo, medido. tlstest lo llama igual (gate=False,
     dry=True): misma secuencia de imports, contexto, búfer, quiet y saltos."""
     from sync import memwatch, post, quiet
@@ -71,7 +71,7 @@ async def _send(store, res, gate=True, dry=None, route=None):
             raise ValueError("sin almacenamiento")
         res.update(await asyncio.wait_for(
             post.send(store, config.SYNC_DRY_RUN if dry is None else dry, quiet, w, gate=gate,
-                      route=route),
+                      route=route, tg=tg, tg_only=tg_only),
             config.SYNC_LIVE_TIMEOUT_S))
     except asyncio.TimeoutError:
         res["ok"], res["error"] = False, "timeout %d s" % config.SYNC_LIVE_TIMEOUT_S
@@ -108,7 +108,7 @@ async def run(reason, agg=None, store=None):
 
             store = api.store
         health.risk("sync:live")
-        await _send(store, res)
+        await _send(store, res, tg_only=reason == "urgent")   # urgente: solo Telegram
     finally:
         health.risk(None)
         from sync import tlsctx
@@ -159,9 +159,14 @@ async def run(reason, agg=None, store=None):
                 "OK" if res.get("ok") else "falló", reason, res.get("rows"), res.get("bytes"),
                 res["ms"], res.get("gc_headroom_min"),
                 (" — " + res["error"]) if res.get("error") else "")
+        t = res.get("tg")
+        if t:
+            (log.info if not t.get("error") else log.warn)(
+                "sync", "Telegram: %d enviados, %d en cola%s", t.get("sent") or 0,
+                t.get("left") or 0, (" — " + t["error"]) if t.get("error") else "")
         from core.lazy import unload
 
-        for m in ("sync.post", "sync.conn", "sync.payload", "sync.httpresp", "sync.quiet",
+        for m in ("sync.post", "sync.tg", "alerts.outbox", "sync.conn", "sync.payload", "sync.httpresp", "sync.quiet",
                   "sync.tlsctx",
                   "sync.memwatch", "sync.live"):
             unload(m)
