@@ -269,7 +269,7 @@ SYNC_URGENT_MIN_S = 900     # alertas: como mucho un envío urgente cada 15 min
 # deja en la cola /tg_out/; el envío horario (o uno urgente) los manda con el
 # mismo contexto TLS de Apps Script (gts + godaddy). No depende de SYNC_DRY_RUN.
 # ---------------------------------------------------------------------------
-TG_ENABLED = False          # True tras pasar «deploy.py tlstest --path tg --summary»
+TG_ENABLED = True          # True tras pasar «deploy.py tlstest --path tg --summary»
 QUIET_START_H = 22          # silencio (hora local): no se manda nada de 22:00…
 QUIET_END_H = 6             # …a 06:00; lo silenciado va en el resumen de las 7:00
 SUMMARY_AT_H = (7, 21)      # resúmenes: noche (22–06) a las 7:00, día (06–21) a las 21:00
