@@ -32,7 +32,7 @@ de datos de los sensores; el servidor:
 | Dato | Valor |
 |---|---|
 | Equipo | NuVision TM101W545L, Intel Atom Z3735F (Bay Trail, 4 núcleos 1,33 GHz) |
-| RAM / disco | 2 GB / eMMC 32 GB (`mmcblk2`; raíz en `mmcblk2p2`, ~21 GB libres) |
+| RAM / disco | 2 GB / eMMC 32 GB (`mmcblk1`; raíz en `mmcblk1p2`, ~21 GB libres) |
 | SO | Debian 12.15 (bookworm) amd64, Xfce, UEFI de 32 bits (`grub-efi-ia32`, también en la ruta de respaldo `EFI/BOOT/BOOTIA32.EFI`) |
 | Hostname / usuario | `nuvision` / `ismael` |
 | Acceso | SSH (servidor instalado). IP fija reservada en el router: `192.168.1.16` |
