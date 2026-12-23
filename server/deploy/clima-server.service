@@ -1,0 +1,24 @@
+# /etc/systemd/system/clima-server.service (lo instala deploy/install.sh)
+[Unit]
+Description=Servidor Clima Casa
+# Sin network-online: el WiFi puede tardar más de un minuto al arrancar y el
+# servidor ya reintenta solo.
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+User=ismael
+WorkingDirectory=/home/ismael/clima_casa/release/current
+Environment=CLIMA_CONFIG=/home/ismael/clima_casa/runtime/config.toml PYTHONUNBUFFERED=1
+ExecStart=/home/ismael/clima_casa/runtime/venv/bin/python -m app.main
+Restart=always
+RestartSec=5
+TimeoutStopSec=15
+MemoryMax=300M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/home/ismael/clima_casa/runtime/data
+
+[Install]
+WantedBy=multi-user.target

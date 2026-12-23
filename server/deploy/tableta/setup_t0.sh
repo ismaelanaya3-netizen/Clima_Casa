@@ -31,6 +31,19 @@ paso_energia() {
   sudo systemctl restart upower
 }
 
+# Apaga la pantalla a los 2 min sin uso: consume lo que la batería necesita.
+paso_pantalla() {
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u)/bus"
+  local p=/xfce4-power-manager origen
+  xfconf-query -c xfce4-power-manager -p $p/dpms-enabled -n -t bool -s true
+  for origen in ac battery; do
+    xfconf-query -c xfce4-power-manager -p $p/dpms-on-$origen-sleep -n -t uint -s 0   # directo a apagada
+    xfconf-query -c xfce4-power-manager -p $p/dpms-on-$origen-off -n -t uint -s 2
+  done
+  sleep 2
+  DISPLAY=:0 xset q | grep -A2 'DPMS (Energy'
+}
+
 paso_arranque() {
   install_conf 20-quiet.conf /etc/sysctl.d/20-quiet.conf
   sudo sysctl -p /etc/sysctl.d/20-quiet.conf
@@ -91,6 +104,6 @@ paso_verificar() {
 }
 
 case "${1:-}" in
-  base|energia|arranque|tailscale|seguridad|confirmar|verificar) "paso_$1" ;;
-  *) echo "Uso: $0 base|energia|arranque|tailscale|seguridad|confirmar|verificar"; exit 2 ;;
+  base|energia|pantalla|arranque|tailscale|seguridad|confirmar|verificar) "paso_$1" ;;
+  *) echo "Uso: $0 base|energia|pantalla|arranque|tailscale|seguridad|confirmar|verificar"; exit 2 ;;
 esac
