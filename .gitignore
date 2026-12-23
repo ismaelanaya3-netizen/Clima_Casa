@@ -20,3 +20,8 @@ firmware/build/
 
 # Respaldos de la tarjeta (deploy.py backup): traen secrets.py
 backup/
+
+# Servidor de la tableta: configuración local y datos
+server/config.toml
+server/data/
+.pytest_cache/

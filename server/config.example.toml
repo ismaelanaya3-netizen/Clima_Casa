@@ -1,0 +1,18 @@
+# Copiar como config.toml (no se versiona). En la tableta vive en
+# ~/clima_casa/runtime/config.toml y lo crea deploy/install.sh.
+
+[server]
+host = "0.0.0.0"
+port = 8000
+data_dir = "data"               # relativa a este archivo
+
+[gateway]
+url = "http://192.168.1.6"      # ESP32, IP reservada en el router
+poll_s = 60                     # /api/latest
+timeout_s = 10
+
+[forecast]
+latitude = 6.2442               # Medellín
+longitude = -75.5812
+timezone = "America/Bogota"
+refresh_s = 900
