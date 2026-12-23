@@ -1,7 +1,7 @@
 # Prompt — Fase S: servidor Clima Casa en la tableta NuVision
 
 > Para Claude Code ejecutándose **en el PC de Ismael**, administrando la tableta
-> **por SSH** (`ssh ismael@<IP-TABLETA>`). La tableta tiene solo 2 GB de RAM
+> **por SSH** (`ssh ismael@192.168.1.16`). La tableta tiene solo 2 GB de RAM
 > (Claude Code pide 4 GB), así que Claude Code no corre en ella.
 > **Antes de escribir código:** lee este documento y el `README.md`, identifica
 > los archivos afectados y propón un plan de cambios por fases. Espera mi
@@ -35,7 +35,7 @@ de datos de los sensores; el servidor:
 | RAM / disco | 2 GB / eMMC 32 GB (`mmcblk2`; raíz en `mmcblk2p2`, ~21 GB libres) |
 | SO | Debian 12.15 (bookworm) amd64, Xfce, UEFI de 32 bits (`grub-efi-ia32`, también en la ruta de respaldo `EFI/BOOT/BOOTIA32.EFI`) |
 | Hostname / usuario | `nuvision` / `ismael` |
-| Acceso | SSH (servidor instalado). IP fija reservada en el router: `<IP-TABLETA>` |
+| Acceso | SSH (servidor instalado). IP fija reservada en el router: `192.168.1.16` |
 | Energía | Batería AXP288 recuperada (carga al 100 %); trabajará **siempre conectada** |
 | microSD | La que tenía es **falsa** (f3probe: 120 MB reales de 3,77 GB anunciados). No usarla. Sin almacenamiento extra por ahora |
 
@@ -53,7 +53,7 @@ de datos de los sensores; el servidor:
   final, usar el UUID), con `802-11-wireless.band bg`, `autoconnect yes`,
   `autoconnect-retries 0`, y `wifi.powersave = 2` en
   `/etc/NetworkManager/conf.d/wifi-powersave.conf`. Líneas de `wlan0` en
-  `/etc/network/interfaces` comentadas. El router usa band steering (un solo
+  `/etc/network/interfaces` comentadas. El router (Hitron) usa band steering, desactivado para la tableta con "Don't Steer" (un solo
   SSID para 2,4 y 5 GHz); si aún falla al arrancar, se creará un SSID solo de 2,4 GHz.
 - **Instalación incompleta reparada:** `dpkg --configure -a` ya corrido; Xfce, terminal, `xinput`, `evtest`, `f3` instalados.
 
@@ -65,7 +65,7 @@ Consecuencias de diseño:
 
 ## 3. Fase T0 — Preparación de la tableta como servidor (por SSH)
 
-Cada comando se ejecuta en la tableta con `ssh ismael@<IP-TABLETA> '...'`.
+Cada comando se ejecuta en la tableta con `ssh ismael@192.168.1.16 '...'`.
 **Los que usan `sudo`:** si yo no configuré sudo sin contraseña, propónmelos y
 yo los ejecuto con `ssh -t`. Muestra la salida de verificación de cada paso.
 
