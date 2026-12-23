@@ -67,6 +67,14 @@ paso_tailscale() {
   echo "Falta autorizar: sudo tailscale up"
 }
 
+# Dashboard por HTTPS y sin puerto, solo para los equipos de la cuenta de
+# Tailscale (no es Funnel: no lo publica en internet). Se conserva al reiniciar.
+paso_serve() {
+  # Si Serve no está habilitado, el comando muestra el enlace y se queda esperando.
+  sudo timeout 30 tailscale serve --bg 8000 ||
+    { echo "Si aparece un enlace, habilita ahí Serve (no Funnel) y repite."; exit 1; }
+}
+
 # Aplica firewall y SSH solo con llave. Se revierte solo a los ROLLBACK_S
 # segundos si no se ejecuta «confirmar» desde una conexión SSH NUEVA.
 paso_seguridad() {
@@ -100,6 +108,7 @@ paso_verificar() {
   echo "- swap: $(swapon --show=NAME,SIZE,USED --noheadings | xargs)"
   echo "- batería: $(python3 ../../app/collectors/power.py || true)"
   echo "- tailscale: $(tailscale ip -4 2>&1 | head -1)"
+  echo "- serve: $(sudo tailscale serve status 2>&1 | head -1)"
   echo "- ssh: $(sudo sshd -T | grep ^passwordauthentication)"
   echo "- firewall: $(sudo nft list table inet clima >/dev/null 2>&1 && echo activo || echo inactivo)"
   echo "- inhibidores:"; systemd-inhibit --list --no-pager
@@ -107,6 +116,6 @@ paso_verificar() {
 }
 
 case "${1:-}" in
-  base|energia|pantalla|arranque|tailscale|seguridad|confirmar|verificar) "paso_$1" ;;
-  *) echo "Uso: $0 base|energia|pantalla|arranque|tailscale|seguridad|confirmar|verificar"; exit 2 ;;
+  base|energia|pantalla|arranque|tailscale|serve|seguridad|confirmar|verificar) "paso_$1" ;;
+  *) echo "Uso: $0 base|energia|pantalla|arranque|tailscale|serve|seguridad|confirmar|verificar"; exit 2 ;;
 esac

@@ -14,6 +14,7 @@ bash ~/clima_casa/release/current/deploy/tableta/setup_t0.sh verificar
 | `pantalla` | Apaga la pantalla tras 2 min sin uso (1 min en la pantalla de acceso). Reiniciar después |
 | `arranque` | Consola silenciosa; quita de `fstab` la microSD falsa |
 | `tailscale` | Instala Tailscale; después, `sudo tailscale up` y abrir el enlace |
+| `serve` | Dashboard en `https://nuvision.tail7dde65.ts.net`, solo dentro de Tailscale. La primera vez hay que habilitar Serve en el enlace que muestra (no Funnel). Quitar: `sudo tailscale serve --https=443 off` |
 | `seguridad` | SSH solo con llave y firewall. **Se revierte solo a los 180 s** |
 | `confirmar` | Hace permanente `seguridad`; ejecutarlo desde una conexión SSH nueva |
 | `verificar` | Muestra el estado de todo; no cambia nada |

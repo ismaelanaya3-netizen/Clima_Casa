@@ -5,7 +5,8 @@ de Medellín (Open-Meteo) y entrega todo en un solo JSON y un dashboard. El ESP3
 sigue siendo la fuente de los sensores y quien envía a Telegram.
 
 - Red local: `http://nuvision:8000` (o `http://nuvision.local:8000`)
-- Tailscale: `http://nuvision:8000`, desde un equipo con sesión en la misma cuenta
+- Tailscale: `https://nuvision.tail7dde65.ts.net` (Tailscale Serve) o
+  `http://nuvision:8000`, desde un equipo con sesión en la misma cuenta
 
 ## API
 
