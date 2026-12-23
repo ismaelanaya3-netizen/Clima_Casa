@@ -42,6 +42,9 @@ paso_pantalla() {
   done
   sleep 2
   DISPLAY=:0 xset q | grep -A2 'DPMS (Energy'
+  # Al apagarse se bloquea la sesión y aparece la pantalla de acceso, con tiempos propios.
+  install_conf lightdm-pantalla.conf /etc/lightdm/lightdm.conf.d/50-clima-pantalla.conf
+  echo "La pantalla de acceso toma el cambio en el próximo reinicio."
 }
 
 paso_arranque() {

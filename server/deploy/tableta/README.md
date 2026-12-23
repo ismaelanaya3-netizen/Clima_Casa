@@ -11,7 +11,7 @@ bash ~/clima_casa/release/current/deploy/tableta/setup_t0.sh verificar
 |---|---|
 | `base` | Actualiza el sistema e instala `curl`, `rsync`, `python3-venv`, `nftables` |
 | `energia` | Sin suspensión; botón y tapa sin efecto; apagado limpio con batería agotada |
-| `pantalla` | Apaga la pantalla tras 2 min sin uso, con cargador o con batería |
+| `pantalla` | Apaga la pantalla tras 2 min sin uso (1 min en la pantalla de acceso). Reiniciar después |
 | `arranque` | Consola silenciosa; quita de `fstab` la microSD falsa |
 | `tailscale` | Instala Tailscale; después, `sudo tailscale up` y abrir el enlace |
 | `seguridad` | SSH solo con llave y firewall. **Se revierte solo a los 180 s** |
