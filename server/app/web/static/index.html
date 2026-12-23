@@ -1,1 +1,55 @@
-<!doctype html><html lang="es"><meta charset="utf-8"><title>Clima Casa</title><p>Dashboard en el paso 4.</p></html>
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clima Casa</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script src="vendor/chart.umd.js" defer></script>
+<script src="vendor/hammer.min.js" defer></script>
+<script src="vendor/chartjs-plugin-zoom.min.js" defer></script>
+<script src="js/main.js" type="module"></script>
+</head>
+<body>
+<header>
+  <h1>Clima Casa</h1>
+  <div class="m" id="status">Cargando…</div>
+</header>
+<div id="notice" class="box" role="status" hidden></div>
+<div id="top">
+  <section id="now" class="box" aria-label="Tiempo actual en Medellín"></section>
+  <section id="vent" class="box" aria-label="¿Ventilar?">
+    <span class="dot" id="vdot"></span><div><b id="vt">¿Ventilar ahora?</b><div class="m" id="vd"></div></div>
+  </section>
+</div>
+<main id="cards"></main>
+<details class="wrap" id="empty" hidden><summary class="m" id="esum"></summary><div class="m" id="elist"></div></details>
+
+<section class="wrap" id="fc" hidden>
+  <div class="box">
+    <h2>Próximas horas</h2>
+    <div class="strip" id="hours" tabindex="0"></div>
+    <h2>Próximos días</h2>
+    <div class="scroll"><table id="days"></table></div>
+    <p class="m" id="fsrc"></p>
+  </div>
+</section>
+
+<section class="wrap">
+  <div class="box">
+    <h2>Historial</h2>
+    <div class="ctl">
+      <span class="seg" id="rng"><button data-v="24h" aria-pressed="true">24 h</button><button data-v="7d" aria-pressed="false">7 días</button></span>
+      <span class="seg" id="var"><button data-v="t" aria-pressed="true">Temperatura</button><button data-v="h" aria-pressed="false">Humedad</button></span>
+      <button class="chip" id="rz" hidden>↺ Restablecer zoom</button>
+    </div>
+    <div class="ctl" id="chips" aria-label="Canales (leyenda)"></div>
+    <div class="m" id="hmsg" role="status"></div>
+    <div id="cv"><canvas id="ch" role="img" aria-label="Gráfica del historial; los mismos datos están en la tabla"></canvas></div>
+    <details id="tv"><summary>Ver tabla</summary><div class="scroll" id="tbl"></div></details>
+  </div>
+</section>
+<footer class="wrap m" id="foot"></footer>
+</body>
+</html>
