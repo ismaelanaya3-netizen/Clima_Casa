@@ -1,12 +1,10 @@
 # Preparación de la tableta (Fase T0)
 
-Deja la NuVision (Debian 12) lista como servidor. Desde el PC, en esta carpeta
-(Git Bash):
+Deja la NuVision (Debian 12) lista como servidor. `deploy/publicar.sh` copia todo
+`server/` a la tableta; allí:
 
 ```sh
-tar cf - setup_t0.sh bateria.py conf | ssh ismael@192.168.1.16 \
-  'mkdir -p ~/clima_casa/tableta && tar xf - -C ~/clima_casa/tableta'
-ssh ismael@192.168.1.16 'bash ~/clima_casa/tableta/setup_t0.sh verificar'
+bash ~/clima_casa/release/current/deploy/tableta/setup_t0.sh verificar
 ```
 
 | Paso | Qué hace |
@@ -25,7 +23,8 @@ al lado con el sufijo `.antes-clima`.
 El firewall admite los puertos 22 y 8000 solo desde `192.168.1.0/24`, IPv6 de
 enlace local y Tailscale. Si cambia la red local, ajustar `conf/nftables.conf`.
 
-`bateria.py` imprime la batería en JSON; un dato que falta sale como `null`.
+La batería se lee con `python3 ~/clima_casa/release/current/app/collectors/power.py`
+(JSON; un dato que falta sale como `null`).
 
 La tableta tiene un `/usr/sbin/policy-rc.d` que impide que los servicios
 arranquen al instalar paquetes: hay que arrancarlos con `systemctl`.

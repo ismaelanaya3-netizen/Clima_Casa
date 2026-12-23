@@ -82,7 +82,7 @@ paso_verificar() {
   echo "- UPower: $(grep ^CriticalPowerAction /etc/UPower/UPower.conf)"
   echo "- fstab: $(grep 'LABEL=datos' /etc/fstab || echo 'sin datos')"
   echo "- swap: $(swapon --show=NAME,SIZE,USED --noheadings | xargs)"
-  echo "- batería: $(python3 bateria.py || true)"
+  echo "- batería: $(python3 ../../app/collectors/power.py || true)"
   echo "- tailscale: $(tailscale ip -4 2>&1 | head -1)"
   echo "- ssh: $(sudo sshd -T | grep ^passwordauthentication)"
   echo "- firewall: $(sudo nft list table inet clima >/dev/null 2>&1 && echo activo || echo inactivo)"

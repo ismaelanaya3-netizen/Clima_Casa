@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lee la batería AXP288 de la tableta y la imprime en JSON (solo lectura).
+"""Batería AXP288 de la tableta (solo lectura). Ejecutable suelto: imprime JSON.
 
 Un dato que falta sale como null, nunca como 0. El driver guarda sus lecturas
 en caché un rato: consultar más seguido puede devolver los mismos valores.
