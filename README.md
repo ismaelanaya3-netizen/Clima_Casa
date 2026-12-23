@@ -53,6 +53,8 @@ El firmware C++/Arduino de las fases 0–2 queda en la rama `arduino-legacy`
 | 0.6 | MicroPython 1.29.0: `deploy.py` con mpy-cross/mpremote 1.29, almacenamiento `/data/AAAAMM/DD.bin` (2 años), TLS con `SSLContext`, `tlstest` en vivo, detector de saltos con coherencia/rango/referencia al arrancar, modo degradado con nivel y arranque | ✅ 121 pruebas + MicroPython 1.29 (unix, TLS local) · ⏳ validar en tarjeta |
 | 5 | Envíos reales (Apps Script y Telegram) dentro del modo envío; alertas con histéresis | ⏳ |
 | 6 | Documentación y robustez | ⏳ |
+| T0 | Tableta NuVision como servidor: sin suspensión, SSH solo con llave, firewall, Tailscale ([server/deploy/tableta](server/deploy/tableta/README.md)) | ✅ |
+| S1 | Servidor en la tableta: historial en SQLite, pronóstico de Open-Meteo, `/api/clima` y dashboard ([server/README.md](server/README.md)) | ✅ 44 pruebas · ✅ en la tableta: igual al ESP32, caída del ESP32 y ~50 MB de RAM · ⏳ corte de energía y 24 h seguidas |
 
 ## Estructura
 
@@ -77,6 +79,7 @@ device/                 lo que se copia a la tarjeta (raíz del sistema de archi
 tests/                  pruebas unittest en CPython (lógica pura)
 tools/deploy.py         despliegue por mpremote (y flasheo: deploy.py firmware)
 tools/firmware.py       build del firmware propio en Docker y revisión de la imagen
+server/                 servidor complementario de la tableta (FastAPI + SQLite)
 firmware/               placa CLIMA_CASA (manifest de lo congelado, particiones), build.sh
 tools/check_services.py prueba desde el PC el Apps Script y el bot de Telegram
 apps_script/Code.gs     receptor en Google Sheets (Web App)
@@ -182,6 +185,18 @@ tupla: eso solo aparece al ejecutar).
 Formatos, parámetros, validación de `POST /api/config` y el dashboard: [docs/API.md](docs/API.md).
 Calibración (offsets): [docs/CALIBRACION.md](docs/CALIBRACION.md). Pasar del modo prueba al
 envío real (Apps Script y Telegram): [docs/ENVIO_REAL.md](docs/ENVIO_REAL.md).
+
+## Servidor en la tableta
+
+La tableta NuVision (`nuvision`, 192.168.1.16) consulta al ESP32, guarda todo el
+historial y le suma el pronóstico de Medellín. Dashboard y API en
+`http://nuvision:8000`, también por Tailscale. Se publica desde el PC con
+`bash server/deploy/publicar.sh`. Detalle: [server/README.md](server/README.md).
+
+- **Telegram y las alertas con histéresis** siguen en el ESP32.
+- **La Roku** sigue apuntando al ESP32; `/api/latest` de la tableta tiene el mismo
+  formato para cambiarla cuando el servidor lleve unos días estable.
+- **Google Sheets** pasará a la tableta en una fase S2.
 
 ## Precauciones de hardware
 
