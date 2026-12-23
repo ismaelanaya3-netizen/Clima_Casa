@@ -1,11 +1,11 @@
 # Prompt — Fase S: servidor Clima Casa en la tableta NuVision
 
-> Para Claude Code ejecutándose **en la tableta** (Debian 12 + Xfce).
+> Para Claude Code ejecutándose **en el PC de Ismael**, administrando la tableta
+> **por SSH** (`ssh ismael@<IP-TABLETA>`). La tableta tiene solo 2 GB de RAM
+> (Claude Code pide 4 GB), así que Claude Code no corre en ella.
 > **Antes de escribir código:** lee este documento y el `README.md`, identifica
 > los archivos afectados y propón un plan de cambios por fases. Espera mi
 > aprobación antes de crear o modificar archivos.
-
----
 
 ## 1. Contexto
 
@@ -32,12 +32,30 @@ de datos de los sensores; el servidor:
 | Dato | Valor |
 |---|---|
 | Equipo | NuVision TM101W545L, Intel Atom Z3735F (Bay Trail, 4 núcleos 1,33 GHz) |
-| RAM / disco | 2 GB / eMMC 32 GB (`mmcblk2`) |
-| SO | Debian 12 (bookworm) amd64, Xfce, arranque UEFI de 32 bits (`grub-efi-ia32`) |
+| RAM / disco | 2 GB / eMMC 32 GB (`mmcblk2`; raíz en `mmcblk2p2`, ~21 GB libres) |
+| SO | Debian 12.15 (bookworm) amd64, Xfce, UEFI de 32 bits (`grub-efi-ia32`, también en la ruta de respaldo `EFI/BOOT/BOOTIA32.EFI`) |
 | Hostname / usuario | `nuvision` / `ismael` |
-| Táctil | Goodix Capacitive TouchScreen (libinput) |
-| Energía | Batería AXP288 muy degradada; trabajará **siempre conectada** |
-| Audio | Sin firmware SST (`intel/fw_sst_0f28.bin`); no se necesita |
+| Acceso | SSH (servidor instalado). IP fija reservada en el router: `<IP-TABLETA>` |
+| Energía | Batería AXP288 recuperada (carga al 100 %); trabajará **siempre conectada** |
+| microSD | La que tenía es **falsa** (f3probe: 120 MB reales de 3,77 GB anunciados). No usarla. Sin almacenamiento extra por ahora |
+
+### Ya resuelto (no repetir)
+
+- **Táctil Goodix:** el panel está montado en vertical (ABS_X 0–799, ABS_Y 0–1279
+  sobre una pantalla de 1280×800). Calibrado con
+  `/etc/X11/xorg.conf.d/99-calibration.conf` →
+  `Option "CalibrationMatrix" "0 -1 1 -1 0 1 0 0 1"`. Funciona.
+  Ojo: `xinput` solo sirve desde una terminal **dentro del escritorio**; desde
+  una consola tty o por SSH, X suelta los dispositivos (`floating slave`).
+- **Audio:** `firmware-intel-sound` + `alsa-ucm-conf`; tarjeta `bytcr-rt5640`. Funciona.
+- **WiFi (RTL8723BS, solo 2,4 GHz):** conexión NetworkManager `IA-KJ`
+  (UUID `ce352ddb-ae18-46aa-95e3-00b296432057`; el SSID real lleva espacio al
+  final, usar el UUID), con `802-11-wireless.band bg`, `autoconnect yes`,
+  `autoconnect-retries 0`, y `wifi.powersave = 2` en
+  `/etc/NetworkManager/conf.d/wifi-powersave.conf`. Líneas de `wlan0` en
+  `/etc/network/interfaces` comentadas. El router usa band steering (un solo
+  SSID para 2,4 y 5 GHz); si aún falla al arrancar, se creará un SSID solo de 2,4 GHz.
+- **Instalación incompleta reparada:** `dpkg --configure -a` ya corrido; Xfce, terminal, `xinput`, `evtest`, `f3` instalados.
 
 Consecuencias de diseño:
 
@@ -45,34 +63,22 @@ Consecuencias de diseño:
 - **Tolerante a cortes de energía:** SQLite en modo WAL, escrituras atómicas, el servicio debe recuperarse solo al arrancar.
 - **eMMC:** evitar escrituras innecesarias (no loguear cada lectura a disco; rotar logs).
 
-## 3. Fase T0 — Preparación de la tableta (antes del servidor)
+## 3. Fase T0 — Preparación de la tableta como servidor (por SSH)
 
-Tareas de sistema. Propón cada comando antes de ejecutarlo; las que usan `sudo`
-las confirmo yo.
+Cada comando se ejecuta en la tableta con `ssh ismael@<IP-TABLETA> '...'`.
+**Los que usan `sudo`:** si yo no configuré sudo sin contraseña, propónmelos y
+yo los ejecuto con `ssh -t`. Muestra la salida de verificación de cada paso.
 
-1. **Táctil:** crear `/etc/X11/xorg.conf.d/99-calibration.conf`:
-   ```
-   Section "InputClass"
-       Identifier "calibration"
-       MatchProduct "Goodix Capacitive TouchScreen"
-       Option "CalibrationMatrix" "1.9632 0 -0.0897 0 2.0513 -0.1455 0 0 1"
-   EndSection
-   ```
-   (Valores obtenidos con `xinput_calibrator`: MinX 2995, MaxX 36377, MinY 4649,
-   MaxY 36597 sobre un rango 0–65535.) Reiniciar y verificar. Si queda corrido,
-   ajustar la matriz, no repetir el calibrador (deja el dispositivo como
-   `floating slave` y deshabilitado).
-2. **WiFi:** verificar que `/etc/network/interfaces` no tenga líneas activas de
-   `wlan0`/`wpa-` (deben estar comentadas) y que NetworkManager gestione `wlan0`.
-3. **Sin suspensión:** `systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`;
-   en logind, ignorar tapa y botón de encendido corto.
-4. **Hora:** `timedatectl set-timezone America/Bogota` y NTP activo.
-5. **Mensajes de audio en consola:** silenciar con `kernel.printk = 3 4 1 3` en `/etc/sysctl.d/`.
-6. **Tailscale:** instalar, `tailscale up`, anotar el nombre MagicDNS. SSH solo
-   por la red local y por Tailscale (no abrir puertos en el router).
-7. **Batería:** script de diagnóstico que lea `/sys/class/power_supply/axp288_fuel_gauge/`
-   (`voltage_now`, `current_now`, `status`, `capacity`) para exponerlo en `/api/status` del servidor.
-8. **IP fija:** documentar en el README que se reserva por DHCP en el router (lo hago yo).
+1. **Sin suspensión:** `systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`;
+   en `/etc/systemd/logind.conf.d/` ignorar tapa y botón de encendido corto.
+2. **Hora:** `timedatectl set-timezone America/Bogota` y NTP activo (`timedatectl`).
+3. **Consola silenciosa:** `kernel.printk = 3 4 1 3` en `/etc/sysctl.d/20-quiet.conf`.
+4. **Tailscale:** instalar, `tailscale up` (yo abro el enlace de autorización),
+   anotar el nombre MagicDNS. SSH solo por la red local y por Tailscale (no abrir puertos en el router).
+5. **Swap:** verificar que hay ~1 GB; si el servidor lo necesita, agregar un swapfile de 1 GB.
+6. **Batería:** script de diagnóstico que lea `/sys/class/power_supply/axp288_fuel_gauge/`
+   (`voltage_now`, `current_now`, `status`, `capacity`) para exponerlo en `/api/status`.
+7. **Actualizar el sistema:** `apt update && apt upgrade`.
 
 ## 4. Fase S1 — Servidor `server/`
 
@@ -168,6 +174,9 @@ en la propia tableta (Chromium en modo kiosco) y usarse con el táctil.
 ## 7. Forma de trabajo
 
 - Plan primero, con la lista de archivos a crear o tocar. Luego implementar por pasos pequeños.
+- El código se desarrolla y prueba en el PC (este repo) y se despliega a la tableta
+  por SSH (`rsync`/`scp` de `server/` a `~/clima_casa/release/` o `git pull` en la
+  tableta), con `deploy/install.sh` ejecutado allá. Propón cuál de las dos vías usar.
 - No tocar `device/` en esta fase salvo que yo lo apruebe.
 - Commits pequeños y descriptivos, en español.
 - Si algo del hardware de la tableta falla (WiFi, energía), reportarlo con el comando y su salida, sin improvisar cambios del sistema.
